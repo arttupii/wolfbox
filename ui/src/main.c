@@ -1,11 +1,15 @@
-/* main.c — view switching + rear-zoom vertical pan.
+/* main.c — own dash-cam UI: view switching, rear-zoom vertical pan, and
+ * record / photo / lock / reverse controls, all driving cardv over SysV IPC.
  *
- * Buttons along one short fb edge: front / both / rear-zoom (0xa02 / 0xa01 / 0xa03).
+ * Two button rows along the short fb edge (fb is 480x1920 portrait = landscape
+ * screen). Live video shows through the transparent area beneath fb_x < 300.
  *
- * Vertical pan replicates eview_stream_media::onMouseMove -> app_pip_tpmoveY:
- *   dy = curY - lastY;  if (|dy| <= 5) ignore;  send 0xa1e "%d" = dy (RELATIVE
- *   pixel delta); lastY = curY only when a delta is sent. cardv keeps the
- *   absolute crop position and applies the delta.
+ *   View row  (fb_x 400..475): front 0xa02 | both 0xa01 | rear-zoom 0xa03
+ *   Action row(fb_x 305..380): reverse 0xa04 | REC 0x301/0x302 | photo 0x401 | lock 0x601
+ *
+ * Vertical pan (rear-zoom or reverse active) mirrors eview_stream_media::
+ * onMouseMove -> app_pip_tpmoveY: send 0xa1e "%d" = relative pixel delta,
+ * 5px deadzone, reference updated only on send.
  *
  * Ctrl-C exits.
  */
@@ -21,22 +25,50 @@
 static volatile int g_run = 1;
 static void on_sig(int s) { (void)s; g_run = 0; }
 
-typedef struct { int x, y, w, h, code; uint32_t col; const char *name; } btn_t;
+/* extra colours */
+#define CLR_ORANGE ARGB(255,255,150,0)
+#define CLR_CYAN   ARGB(255,0,200,200)
+#define CLR_YELLOW ARGB(255,255,215,0)
+#define CLR_GREY   ARGB(255,110,110,110)
 
-enum { B_FRONT, B_BOTH, B_REARZOOM, NBTN };
+enum btn_kind { K_VIEW, K_ACTION, K_TOGGLE };
+
+typedef struct {
+    int x, y, w, h;
+    int code, code_off;      /* code_off used by K_TOGGLE when turning off */
+    uint32_t col, col_on;    /* col_on used by K_TOGGLE when state=1 */
+    enum btn_kind kind;
+    int zoom;                /* K_VIEW: 1 if this view allows vertical pan */
+    int state;              /* K_TOGGLE runtime on/off */
+    const char *name;
+} btn_t;
+
+enum { B_FRONT, B_BOTH, B_REARZOOM, B_REVERSE, B_REC, B_PHOTO, B_LOCK, NBTN };
+
 static btn_t btns[NBTN] = {
-    { 400,   20, 75, 600, CARDV_VIEW_2, CLR_BLUE,  "front"     }, /* 0xa02 */
-    { 400,  660, 75, 600, CARDV_VIEW_1, CLR_GREEN, "both"      }, /* 0xa01 */
-    { 400, 1300, 75, 600, CARDV_VIEW_3, CLR_RED,   "rear-zoom" }, /* 0xa03 */
+    /* view row (fb_x 400..475) */
+    { 400,   20, 75, 600, CARDV_VIEW_2, 0, CLR_BLUE,  0, K_VIEW,   0, 0, "front"     },
+    { 400,  660, 75, 600, CARDV_VIEW_1, 0, CLR_GREEN, 0, K_VIEW,   0, 0, "both"      },
+    { 400, 1300, 75, 600, CARDV_VIEW_3, 0, CLR_RED,   0, K_VIEW,   1, 0, "rear-zoom" },
+    /* action row (fb_x 305..380) */
+    { 305,   20, 75, 440, CARDV_REVERSE, 0, CLR_ORANGE, 0, K_VIEW,  1, 0, "reverse" },
+    { 305,  490, 75, 440, CARDV_REC_ON, CARDV_REC_OFF, CLR_GREY, CLR_RED, K_TOGGLE, 0, 0, "REC" },
+    { 305,  960, 75, 440, CARDV_CAPTURE, 0, CLR_CYAN,  0, K_ACTION, 0, 0, "photo" },
+    { 305, 1430, 75, 440, CARDV_LOCK,   0, CLR_YELLOW, 0, K_ACTION, 0, 0, "lock"  },
 };
 
-/* pan tuning — matches the firmware's onMouseMove */
-#define PAN_DEADZONE 5     /* ignore |dy| <= 5 px, like the original */
-#define PAN_DIR      (-1)  /* firmware sends raw dy; flip here if direction feels wrong */
+#define PAN_DEADZONE 5
+#define PAN_DIR      (-1)
 
-static void draw_btn(fb_t *fb, const btn_t *b, int active) {
-    fb_fill_rect(fb, b->x, b->y, b->w, b->h, b->col);
-    if (active) {
+static uint32_t btn_colour(const btn_t *b) {
+    if (b->kind == K_TOGGLE) return b->state ? b->col_on : b->col;
+    return b->col;
+}
+
+static void draw_btn(fb_t *fb, const btn_t *b, int active_view) {
+    int hl = (b->kind == K_VIEW && b == &btns[active_view]);
+    fb_fill_rect(fb, b->x, b->y, b->w, b->h, btn_colour(b));
+    if (hl) {
         int t = 6;
         fb_fill_rect(fb, b->x, b->y, b->w, t, CLR_WHITE);
         fb_fill_rect(fb, b->x, b->y + b->h - t, b->w, t, CLR_WHITE);
@@ -45,9 +77,9 @@ static void draw_btn(fb_t *fb, const btn_t *b, int active) {
     }
 }
 
-static void draw_all(fb_t *fb, int active) {
+static void draw_all(fb_t *fb, int active_view) {
     fb_clear(fb, CLR_TRANSPARENT);
-    for (int i = 0; i < NBTN; i++) draw_btn(fb, &btns[i], i == active);
+    for (int i = 0; i < NBTN; i++) draw_btn(fb, &btns[i], active_view);
     fb_flush(fb);
 }
 
@@ -64,9 +96,9 @@ int main(void) {
     int tfd = touch_open(NULL);
     cardv_open();
 
-    int active = -1;
-    draw_all(&fb, active);
-    fprintf(stderr, "own-ui: tap front/both/rear-zoom; in rear-zoom drag up/down to pan.\n");
+    int active_view = B_FRONT;
+    draw_all(&fb, active_view);
+    fprintf(stderr, "own-ui ready: view row + reverse/REC/photo/lock; drag to pan in zoom.\n");
 
     touch_t t = { -1, -1, 0 };
     int prev_down = 0, dragging = 0, last_fx = 0;
@@ -77,22 +109,31 @@ int main(void) {
             if (t.down && t.x >= 0 && t.y >= 0) {
                 int fx, fy; touch_to_fb(&t, fb.w, fb.h, &fx, &fy);
                 if (!prev_down) {                              /* press edge */
-                    int onbtn = -1;
+                    int hit = -1;
                     for (int i = 0; i < NBTN; i++)
-                        if (in_btn(&btns[i], fx, fy)) { onbtn = i; break; }
-                    if (onbtn >= 0) {
-                        cardv_send(btns[onbtn].code, NULL, 0);
-                        active = onbtn; dragging = 0;
-                        draw_all(&fb, active);
-                        fprintf(stderr, ">> view: %s (code=%#x)\n",
-                                btns[onbtn].name, btns[onbtn].code);
-                    } else if (active == B_REARZOOM) {         /* begin pan */
+                        if (in_btn(&btns[i], fx, fy)) { hit = i; break; }
+                    if (hit >= 0) {
+                        btn_t *b = &btns[hit];
+                        dragging = 0;
+                        if (b->kind == K_TOGGLE) {
+                            b->state = !b->state;
+                            cardv_send(b->state ? b->code : b->code_off, NULL, 0);
+                            fprintf(stderr, ">> %s %s (code=%#x)\n", b->name,
+                                    b->state ? "ON" : "OFF",
+                                    b->state ? b->code : b->code_off);
+                        } else {
+                            cardv_send(b->code, NULL, 0);
+                            if (b->kind == K_VIEW) active_view = hit;
+                            fprintf(stderr, ">> %s (code=%#x)\n", b->name, b->code);
+                        }
+                        draw_all(&fb, active_view);
+                    } else if (btns[active_view].zoom) {       /* begin pan */
                         dragging = 1; last_fx = fx;
                     }
                 } else if (dragging) {                         /* pan move */
-                    int dy = fx - last_fx;                     /* physical vertical */
+                    int dy = fx - last_fx;
                     if (dy > PAN_DEADZONE || dy < -PAN_DEADZONE) {
-                        last_fx = fx;                          /* update only on send */
+                        last_fx = fx;
                         int d = dy * PAN_DIR;
                         char buf[16];
                         int n = snprintf(buf, sizeof buf, "%d", d);

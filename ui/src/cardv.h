@@ -8,11 +8,12 @@
 int cardv_open(void);                              /* attach to cardv's queue; 0 or -1 */
 int cardv_send(int code, const void *data, int len); /* send a command code; 0 or -1 */
 
-/* known codes */
-#define CARDV_REC_ON     0x0301
-#define CARDV_REC_OFF    0x0302
-#define CARDV_CAPTURE    0x0401
-#define CARDV_LOCK       0x0601
+/* known codes (verified from carimpl_VideoFunc_* in euiapp) */
+#define CARDV_REC_ON     0x0301   /* StartRecording(true)  */
+#define CARDV_REC_OFF    0x0302   /* StartRecording(false) */
+#define CARDV_CAPTURE    0x0401   /* VideoFunc_Capture (photo) */
+#define CARDV_LOCK       0x0601   /* EmergRecording / protect_switch */
+#define CARDV_REVERSE    0x0a04   /* app_disp_small_carback base (rear-zoom carback) */
 /* view selection (from app_pip_tpmoveX / onClick) — front/rear/both, TBD */
 #define CARDV_VIEW_1     0x0a01
 #define CARDV_VIEW_2     0x0a02
