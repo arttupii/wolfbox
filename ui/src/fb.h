@@ -15,9 +15,10 @@ typedef struct {
     int       fd;
     uint8_t  *mem;
     uint32_t  w, h;            /* visible resolution */
+    uint32_t  h_virtual;       /* virtual rows (>h => multi-buffer) */
     uint32_t  bypp;            /* bytes per pixel (2 or 4) */
     uint32_t  stride_bytes;    /* bytes per row */
-    uint32_t  size_bytes;
+    uint32_t  size_bytes;      /* mapped size (whole virtual area) */
     fb_field_t r, g, b, a;     /* native channel offsets/lengths */
 } fb_t;
 
@@ -31,6 +32,7 @@ typedef struct {
 
 int  fb_open(fb_t *fb, const char *path);   /* path NULL -> "/dev/fb0" */
 void fb_close(fb_t *fb);
+void fb_flush(fb_t *fb);                     /* present buffer 0 (FBIOPAN_DISPLAY) */
 void fb_clear(fb_t *fb, uint32_t argb);
 void fb_put(fb_t *fb, int x, int y, uint32_t argb);
 void fb_fill_rect(fb_t *fb, int x, int y, int w, int h, uint32_t argb);

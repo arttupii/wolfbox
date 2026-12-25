@@ -20,9 +20,10 @@ int fb_open(fb_t *fb, const char *path) {
 
     fb->w            = vi.xres;
     fb->h            = vi.yres;
+    fb->h_virtual    = vi.yres_virtual ? vi.yres_virtual : vi.yres;
     fb->bypp         = (vi.bits_per_pixel + 7) / 8;
     fb->stride_bytes = fi.line_length;
-    fb->size_bytes   = fi.line_length * vi.yres;
+    fb->size_bytes   = fi.line_length * fb->h_virtual;   /* map all buffers */
     fb->r = (fb_field_t){ vi.red.offset,    vi.red.length    };
     fb->g = (fb_field_t){ vi.green.offset,  vi.green.length  };
     fb->b = (fb_field_t){ vi.blue.offset,   vi.blue.length   };
@@ -33,10 +34,10 @@ int fb_open(fb_t *fb, const char *path) {
     if (fb->mem == MAP_FAILED) { perror("mmap"); fb->mem = NULL; return -1; }
 
     fprintf(stderr,
-        "fb: %ux%u bpp=%u stride=%uB  R@%u/%u G@%u/%u B@%u/%u A@%u/%u\n",
-        fb->w, fb->h, vi.bits_per_pixel, fb->stride_bytes,
+        "fb: %ux%u (virt %u) bpp=%u stride=%uB  R@%u/%u G@%u/%u B@%u/%u A@%u/%u  yoff=%u\n",
+        fb->w, fb->h, fb->h_virtual, vi.bits_per_pixel, fb->stride_bytes,
         fb->r.off, fb->r.len, fb->g.off, fb->g.len,
-        fb->b.off, fb->b.len, fb->a.off, fb->a.len);
+        fb->b.off, fb->b.len, fb->a.off, fb->a.len, vi.yoffset);
     if (fb->a.len == 0)
         fprintf(stderr, "note: no alpha channel -> per-pixel transparency may not work\n");
     return 0;
@@ -46,6 +47,17 @@ void fb_close(fb_t *fb) {
     if (fb->mem) munmap(fb->mem, fb->size_bytes);
     if (fb->fd >= 0) close(fb->fd);
     fb->mem = NULL; fb->fd = -1;
+}
+
+/* present buffer 0: pan to yoffset 0 (needed on double-buffered fbdev) */
+void fb_flush(fb_t *fb) {
+    struct fb_var_screeninfo vi;
+    if (ioctl(fb->fd, FBIOGET_VSCREENINFO, &vi) < 0) return;
+    vi.xoffset = 0; vi.yoffset = 0;
+    ioctl(fb->fd, FBIOPAN_DISPLAY, &vi);
+#ifdef FBIO_WAITFORVSYNC
+    { uint32_t z = 0; ioctl(fb->fd, FBIO_WAITFORVSYNC, &z); }
+#endif
 }
 
 /* pack ARGB8888 -> native pixel using the fb's bitfields */
