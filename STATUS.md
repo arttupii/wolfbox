@@ -55,8 +55,25 @@ kill the stock program, copy ours to /tmp, run it. See `tools/`.
 - [ ] front vertical offset (Foffset menu route)
 - [ ] M4 correct parklines (own UI), and/or original-binary parkline fix
 
-## Parkline fix on the ORIGINAL binary (scoped, not started)
-Two routes, both run patched euiapp from /tmp (reversible):
-- **A — reactivate the dead `BackCaroffset` path**: if the path is complete but gated off, a 1–2 instruction patch (flip branch / supply offset).
-- **B — code-cave detour**: small Thumb stub (the dead `BackCaroffset` code gives cave space) that reads the live crop offset and adds it to the Y projection.
-Open questions: (1) is the dead path complete or partial, (2) where euiapp reads the live crop offset, (3) the offset→screen-px scale (`>>11` factors).
+## Parkline fix on the ORIGINAL binary (built, stalled on device)
+Tooling: `parkline-fix/` — version-tolerant Thumb patcher (no keystone; extracts
+euiapp straight from the `.bin`), code cave via PT_NOTE→PT_LOAD, runs the patched
+copy from /tmp (reversible). It subtracts the live `screenOriginY_Rcw` from the
+carback backline points in `EBackline::ToScreen`.
+
+Root cause (confirmed): `screenOriginY_Rcw` (@0x8423c) is computed and kept live but
+**never applied to the backline** — the front twin `screenOriginY` *is* applied by
+`mydraw_ai_adas`. Not a dead branch to flip; the offset simply isn't wired in.
+
+On-device findings:
+- `ToScreen` has **two** point-projection branches. Patching **branch 0 (carback)**
+  moved the **full** reverse lines (proof the patch runs) but not the **zoom**
+  lines, and live `screenOriginY_Rcw` read ~0 at test time.
+- Patching **branch 1 (normal)** moved lines but **broke touch** — that branch's
+  output also feeds `EBackline::HitTest`.
+
+Conclusion: the zoom-reverse lines likely come from a third source, and the
+draw/hit-test coupling makes in-place patching fragile.
+**Recommended: draw the lines in the own UI (M4)** — we control draw + pan offset
+(we send the `0xa1e` deltas), sidestepping cardv reads and the shared hit-test.
+Full detail: `docs/reverse-engineering.md` §13–15, `parkline-fix/investigation.md`.

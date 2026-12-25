@@ -8,6 +8,22 @@ application without reflashing.
 > only findings and my own tooling. Firmware images come from the vendor:
 > <https://wolfbox.com/pages/firmware> (G850 Pro: `G850pro_20241114G`).
 
+**New here? Start with [`docs/reverse-engineering.md`](docs/reverse-engineering.md)** —
+the single consolidated reference (platform, root, IPC code table, display/touch,
+camera/view model, reverse detection, parkline geometry, key addresses, open
+questions). This README covers platform + root + dev workflow; the sub-docs go
+deep on each area.
+
+### Repository map
+| Path | What |
+|---|---|
+| `docs/reverse-engineering.md` | **master RE reference** (read this first) |
+| `docs/*.md` | deep-dive notes per area (firmware, parkline bug, own-UI interfaces, …) |
+| `ui/` | from-scratch replacement UI (musl static `euiapp`): fb, touch, backlight, cardv IPC, icon toolbar, view switching, vertical pan, record/photo/lock, GPIO47 auto-reverse |
+| `tools/` | dev loop — run a build from `/tmp` (`RunAndWatch.sh`, `UploadAndTry.sh`, `wifi-run.sh`, `restore.sh`) |
+| `parkline-fix/` | binary-patch tooling to fix the stock reverse guide lines (version-tolerant; extracts euiapp from the `.bin`), + its investigation |
+| `STATUS.md` | short what-works / what-doesn't list |
+
 ## Hardware / platform
 
 | | |
@@ -117,7 +133,21 @@ U-Boot then performs the actual flashing from the SD image.
 
 ## Status
 
-Early notes. Confirmed: platform, image layout, filesystem volatility, telnet/UART
-root, bundled sshd, OTA path, dev workflow. Not yet confirmed: the `Config.cgi`
-command-injection vectors (static analysis only), and the `cardv` IPC protocol
-(`/tmp/cardv_fifo` + `cardv_msg` codes).
+Confirmed and working: platform, image layout + automated UBIFS extraction,
+filesystem volatility, telnet/UART root, bundled sshd, OTA path, dev workflow;
+display (`/dev/fb0`), backlight PWM, touch (Goodix), **cardv SysV-msgqueue IPC and
+its code table**, camera-view switching, vertical pan (`0xa1e`), record/photo/lock,
+reverse detection (GPIO47). A from-scratch replacement UI runs from `/tmp`.
+
+Open: the reverse guide-line fix (parkline tracks the vertical view) — root-caused
+(`screenOriginY_Rcw` is computed but never applied to the backline; the stock
+draw/hit-test coupling makes in-place patching fragile), binary-patch tooling
+built, recommended home is drawing the lines in the own UI (M4). The `Config.cgi`
+command-injection vectors remain static-analysis only. Full detail and next steps:
+[`docs/reverse-engineering.md`](docs/reverse-engineering.md) and
+[`STATUS.md`](STATUS.md).
+
+---
+
+*Shared in case it helps someone continue. Everything here is findings + original
+tooling on hardware I own; no vendor binaries are redistributed.*
