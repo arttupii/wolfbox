@@ -6,13 +6,41 @@
 #include <sys/ioctl.h>
 #include <linux/input.h>
 
+/* raw touch axis ranges (defaults until EVIOCGABS overrides) */
+static int tx_min = 0, tx_max = 1920, ty_min = 0, ty_max = 480;
+
+static void read_ranges(int fd) {
+    struct input_absinfo ai;
+    if (ioctl(fd, EVIOCGABS(ABS_MT_POSITION_X), &ai) == 0 && ai.maximum > ai.minimum) {
+        tx_min = ai.minimum; tx_max = ai.maximum;
+    } else if (ioctl(fd, EVIOCGABS(ABS_X), &ai) == 0 && ai.maximum > ai.minimum) {
+        tx_min = ai.minimum; tx_max = ai.maximum;
+    }
+    if (ioctl(fd, EVIOCGABS(ABS_MT_POSITION_Y), &ai) == 0 && ai.maximum > ai.minimum) {
+        ty_min = ai.minimum; ty_max = ai.maximum;
+    } else if (ioctl(fd, EVIOCGABS(ABS_Y), &ai) == 0 && ai.maximum > ai.minimum) {
+        ty_min = ai.minimum; ty_max = ai.maximum;
+    }
+    fprintf(stderr, "touch range: X[%d..%d] Y[%d..%d]\n", tx_min, tx_max, ty_min, ty_max);
+}
+
 static int open_named(const char *p) {
     int fd = open(p, O_RDONLY | O_NONBLOCK);
     if (fd < 0) return -1;
     char name[128] = "";
     ioctl(fd, EVIOCGNAME(sizeof name), name);
     fprintf(stderr, "touch: %s = \"%s\"\n", p, name);
+    read_ranges(fd);
     return fd;
+}
+
+/* 90° rotation: fb_x from touch Y, fb_y from touch X */
+void touch_to_fb(const touch_t *t, int fbw, int fbh, int *fx, int *fy) {
+    long cx = (long)(t->y - ty_min) * (fbw - 1) / (ty_max - ty_min);
+    long cy = (long)(t->x - tx_min) * (fbh - 1) / (tx_max - tx_min);
+    if (cx < 0) cx = 0; if (cx >= fbw) cx = fbw - 1;
+    if (cy < 0) cy = 0; if (cy >= fbh) cy = fbh - 1;
+    *fx = (int)cx; *fy = (int)cy;
 }
 
 int touch_open(const char *path) {
@@ -26,6 +54,7 @@ int touch_open(const char *path) {
         ioctl(fd, EVIOCGNAME(sizeof name), name);
         if (strstr(name, "Touch") || strstr(name, "touch") || strstr(name, "Goodix")) {
             fprintf(stderr, "touch: %s = \"%s\"\n", p, name);
+            read_ranges(fd);
             return fd;
         }
         close(fd);

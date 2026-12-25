@@ -37,8 +37,9 @@ int main(void) {
     while (g_run) {
         bl_keepalive();
         if (tfd >= 0 && touch_poll(tfd, &t) && t.down && t.x >= 0 && t.y >= 0) {
-            /* raw coords for now (mapping calibrated once we see the ranges) */
-            dot(&fb, t.x, t.y, CLR_GREEN);
+            int fx, fy;
+            touch_to_fb(&t, fb.w, fb.h, &fx, &fy);
+            dot(&fb, fx, fy, CLR_GREEN);
             fb_flush(&fb);
         }
         usleep(16000);   /* ~60 Hz */
