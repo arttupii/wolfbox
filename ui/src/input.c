@@ -38,6 +38,7 @@ static int open_named(const char *p) {
 void touch_to_fb(const touch_t *t, int fbw, int fbh, int *fx, int *fy) {
     long cx = (long)(t->y - ty_min) * (fbw - 1) / (ty_max - ty_min);
     long cy = (long)(t->x - tx_min) * (fbh - 1) / (tx_max - tx_min);
+    cx = (fbw - 1) - cx;   /* Y axis is mirrored on this panel */
     if (cx < 0) cx = 0; if (cx >= fbw) cx = fbw - 1;
     if (cy < 0) cy = 0; if (cy >= fbh) cy = fbh - 1;
     *fx = (int)cx; *fy = (int)cy;
