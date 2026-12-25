@@ -22,7 +22,12 @@ int cardv_send(int code, const void *data, int len); /* send a command code; 0 o
 /* rear-view variants */
 #define CARDV_REAR_FULL  0x0a04
 #define CARDV_REAR_POS2  0x0a21
+/* app_pip_tpmoveY:
+ *   zoom mode (view[0x8c]==4 or carback): sends 0xa1e, data = ASCII "%d" of the
+ *     target Y -> moves the rear-zoom crop up/down. THIS is the vertical pan.
+ *   non-zoom: cycles 3 preview positions via 0xa1c / 0xa1d.
+ */
+#define CARDV_PAN_Y      0x0a1e   /* rear-zoom vertical pan; data = ascii int */
 #define CARDV_PAN_A      0x0a1c
 #define CARDV_PAN_B      0x0a1d
-#define CARDV_PAN_C      0x0a1e
 #endif
