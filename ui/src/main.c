@@ -1,24 +1,20 @@
-/* main.c — own dash-cam UI: view switching, rear-zoom vertical pan, record /
- * photo / lock controls, and automatic reverse detection — all over cardv IPC.
+/* main.c — WOLFBOX G850 Pro own UI.
  *
- * fb is 480x1920 portrait = a landscape screen. Buttons sit on two rows along
- * one short edge; live video shows through the transparent area (fb_x < 300).
+ * Landscape screen drawn via canvas (screen->rotated-fb). A bottom icon toolbar
+ * (record / view / snapshot / lock / mic / brightness / settings) over the live
+ * video, a top record+reverse indicator, camera-view cycling, and vertical pan.
  *
- *   View row  (fb_x 400..475): front 0xa02 | both 0xa01 | rear-full 0xa1f | rear-zoom 0xa03
- *   Action row(fb_x 305..380): REC 0x301/0x302 | photo 0x401 | lock 0x601
+ * Pan, reproducing eview_stream_media::onMouseMove -> app_pip_tpmoveY:
+ *   - rear-zoom selected, or reversing: continuous 0xa1e "%d" delta (carback/zoom).
+ *   - front / both / rear-full: the non-zoom %3 path -> 0xa1c / 0xa1d (3 presets).
+ *     (Front's crop is Camera.Menu.Foffset; probing whether these move it live.)
  *
- * Vertical pan (rear-zoom selected, OR while reversing) mirrors
- * eview_stream_media::onMouseMove -> app_pip_tpmoveY: send 0xa1e "%d" = relative
- * pixel delta, 5px deadzone. cardv keeps the absolute crop and applies the delta.
- *
- * Reverse: GPIO47 is the reverse-light line (active-low); cardv switches the
- * camera itself. We read the same node (debounced) only to enable pan and to
- * reflect the state. During reverse the user can still tap rear-full / rear-zoom
- * to choose full vs zoomed, and drag to adjust Y in zoom.
- *
+ * Reverse auto-detected on GPIO47 (active-low), same node cardv polls.
  * Ctrl-C exits.
  */
 #include "fb.h"
+#include "canvas.h"
+#include "icons.h"
 #include "bl.h"
 #include "input.h"
 #include "cardv.h"
@@ -31,74 +27,61 @@
 static volatile int g_run = 1;
 static void on_sig(int s) { (void)s; g_run = 0; }
 
-#define CLR_CYAN   ARGB(255,0,200,200)
+#define CLR_BAR    ARGB(255,22,22,28)
+#define CLR_ORANGE ARGB(255,255,150,0)
+#define CLR_DIM    ARGB(255,210,210,215)
+#define CLR_PURPLE ARGB(255,170,90,230)
 #define CLR_YELLOW ARGB(255,255,215,0)
-#define CLR_GREY   ARGB(255,110,110,110)
-#define CLR_PURPLE ARGB(255,170,80,220)
 
-enum btn_kind { K_VIEW, K_ACTION, K_TOGGLE };
-
-typedef struct {
-    int x, y, w, h;
-    int code, code_off;      /* code_off: K_TOGGLE off-code */
-    uint32_t col, col_on;    /* col_on: K_TOGGLE on-colour */
-    enum btn_kind kind;
-    int zoom;                /* K_VIEW: 1 if this view supports vertical pan */
-    int state;               /* K_TOGGLE runtime on/off */
-    const char *name;
-} btn_t;
-
-enum { B_FRONT, B_BOTH, B_RFULL, B_RZOOM, B_REC, B_PHOTO, B_LOCK, NBTN };
-
-static btn_t btns[NBTN] = {
-    /* view row (fb_x 400..475) — zoom=1 everywhere for now to probe which
-     * views cardv actually pans via 0xa1e (front uses Foffset; may be rear-only) */
-    { 400,   20, 75, 440, CARDV_VIEW_2,  0, CLR_BLUE,   0,       K_VIEW,   1, 0, "front"     },
-    { 400,  490, 75, 440, CARDV_VIEW_1,  0, CLR_GREEN,  0,       K_VIEW,   1, 0, "both"      },
-    { 400,  960, 75, 440, CARDV_VIEW_1F, 0, CLR_PURPLE, 0,       K_VIEW,   1, 0, "rear-full" },
-    { 400, 1430, 75, 440, CARDV_VIEW_3,  0, CLR_RED,    0,       K_VIEW,   1, 0, "rear-zoom" },
-    /* action row (fb_x 305..380) */
-    { 305,   20, 75, 600, CARDV_REC_ON, CARDV_REC_OFF, CLR_GREY, CLR_RED, K_TOGGLE, 0, 0, "REC"   },
-    { 305,  660, 75, 600, CARDV_CAPTURE, 0, CLR_CYAN,   0,       K_ACTION, 0, 0, "photo" },
-    { 305, 1300, 75, 600, CARDV_LOCK,    0, CLR_YELLOW, 0,       K_ACTION, 0, 0, "lock"  },
+/* camera views cycled by the view button */
+typedef struct { int code, cont; uint32_t dot; const char *name; } view_t;
+static view_t views[] = {
+    { CARDV_VIEW_2,  0, CLR_BLUE,   "front"     }, /* 0xa02 */
+    { CARDV_VIEW_1,  0, CLR_GREEN,  "both"      }, /* 0xa01 */
+    { CARDV_VIEW_1F, 0, CLR_PURPLE, "rear-full" }, /* 0xa1f */
+    { CARDV_VIEW_3,  1, CLR_RED,    "rear-zoom" }, /* 0xa03, continuous pan */
 };
+#define NVIEW ((int)(sizeof(views)/sizeof(views[0])))
+
+/* toolbar buttons */
+enum { T_REC, T_VIEW, T_SNAP, T_LOCK, T_MIC, T_BRIGHT, T_SET, NT };
+static const int t_icon[NT] = { IC_RECORD, IC_VIEW, IC_SNAP, IC_LOCK, IC_MIC, IC_BRIGHT, IC_SETTINGS };
 
 #define PAN_DEADZONE 5
 #define PAN_DIR      (-1)
-#define REV_DEBOUNCE 3        /* consistent gpio reads before a state change */
+#define PAN_STEP     22      /* px per discrete %3 step */
+#define REV_DEBOUNCE 3
 
-static uint32_t btn_colour(const btn_t *b) {
-    if (b->kind == K_TOGGLE) return b->state ? b->col_on : b->col;
-    return b->col;
-}
+static int SW, SH, TB_TOP, CELLW;
 
-static void draw_btn(fb_t *fb, const btn_t *b, int active_view, int reversing) {
-    int hl = (b->kind == K_VIEW && b == &btns[active_view]);
-    fb_fill_rect(fb, b->x, b->y, b->w, b->h, btn_colour(b));
-    if (hl) {
-        int t = 6;
-        fb_fill_rect(fb, b->x, b->y, b->w, t, CLR_WHITE);
-        fb_fill_rect(fb, b->x, b->y + b->h - t, b->w, t, CLR_WHITE);
-        fb_fill_rect(fb, b->x, b->y, t, b->h, CLR_WHITE);
-        fb_fill_rect(fb, b->x + b->w - t, b->y, t, b->h, CLR_WHITE);
+static int cell_cx(int i) { return CELLW / 2 + i * CELLW; }
+
+static void draw_ui(canvas_t *c, int view, int rec_on, int mic_on,
+                    int pressed, int reversing) {
+    fb_clear(c->fb, CLR_TRANSPARENT);
+
+    /* bottom toolbar bar */
+    cv_rect(c, 0, TB_TOP, SW, SH - TB_TOP, CLR_BAR);
+
+    int cy = TB_TOP + (SH - TB_TOP) / 2, s = 28;
+    for (int i = 0; i < NT; i++) {
+        uint32_t col = CLR_DIM;
+        int active = (i == T_REC && rec_on);
+        if (i == T_REC && rec_on) col = CLR_RED;
+        if (i == T_MIC && !mic_on) col = ARGB(255,120,120,120);
+        icon_draw(c, t_icon[i], cell_cx(i), cy, s, col, active);
+        if (i == pressed)                         /* orange highlight underline */
+            cv_rect(c, cell_cx(i) - s, SH - 6, 2 * s, 6, CLR_ORANGE);
     }
-    (void)reversing;
-}
+    /* current-view colour dot above the view icon */
+    cv_disc(c, cell_cx(T_VIEW), TB_TOP - 14, 7, views[view].dot);
 
-/* small REVERSE banner strip near the edge while reversing */
-static void draw_rev(fb_t *fb, int reversing) {
-    fb_fill_rect(fb, 300, 0, 4, fb->h, reversing ? CLR_YELLOW : CLR_TRANSPARENT);
-}
+    /* top-left record indicator */
+    if (rec_on) cv_disc(c, 40, 34, 12, CLR_RED);
+    /* top-right reverse indicator */
+    if (reversing) icon_draw(c, IC_REAR, SW - 48, 40, 26, CLR_YELLOW, 0);
 
-static void draw_all(fb_t *fb, int active_view, int reversing) {
-    fb_clear(fb, CLR_TRANSPARENT);
-    for (int i = 0; i < NBTN; i++) draw_btn(fb, &btns[i], active_view, reversing);
-    draw_rev(fb, reversing);
-    fb_flush(fb);
-}
-
-static int in_btn(const btn_t *b, int fx, int fy) {
-    return fx >= b->x && fx < b->x + b->w && fy >= b->y && fy < b->y + b->h;
+    fb_flush(c->fb);
 }
 
 int main(void) {
@@ -106,30 +89,33 @@ int main(void) {
 
     fb_t fb;
     if (fb_open(&fb, "/dev/fb0") != 0) return 1;
+    canvas_t c; cv_init(&c, &fb);
+    SW = c.sw; SH = c.sh; TB_TOP = SH - 92; CELLW = SW / NT;
+
     bl_init();
     int tfd = touch_open(NULL);
     cardv_open();
-    int gfd = gpio_open_input(GPIO_CARBACK);   /* reverse-light line, active-low */
+    int gfd = gpio_open_input(GPIO_CARBACK);
 
-    int active_view = B_FRONT, reversing = 0, rev_cnt = 0;
-    draw_all(&fb, active_view, reversing);
-    fprintf(stderr, "own-ui ready: front/both/rear-full/rear-zoom + REC/photo/lock; "
-                    "drag to pan in rear-zoom or while reversing.\n");
+    int view = 0, rec_on = 0, mic_on = 1, pressed = -1;
+    int reversing = 0, rev_cnt = 0, pos = 0;
+    cardv_send(views[view].code, NULL, 0);
+    draw_ui(&c, view, rec_on, mic_on, pressed, reversing);
+    fprintf(stderr, "own-ui: toolbar ready (%dx%d screen).\n", SW, SH);
 
     touch_t t = { -1, -1, 0 };
-    int prev_down = 0, dragging = 0, last_fx = 0;
+    int prev_down = 0, dragging = 0, last_fx = 0, acc = 0;
 
     while (g_run) {
         bl_keepalive();
 
-        /* debounced reverse detection (does NOT hijack the selected view) */
-        int raw = gpio_read(gfd);
+        int raw = gpio_read(gfd);                 /* debounced reverse */
         if (raw >= 0) {
-            int want = (raw == 0);             /* active-low: 0 => reversing */
+            int want = (raw == 0);
             if (want != reversing) {
                 if (++rev_cnt >= REV_DEBOUNCE) {
                     reversing = want; rev_cnt = 0;
-                    draw_all(&fb, active_view, reversing);
+                    draw_ui(&c, view, rec_on, mic_on, pressed, reversing);
                     fprintf(stderr, ">> reverse %s\n", reversing ? "ENGAGED" : "released");
                 }
             } else rev_cnt = 0;
@@ -138,44 +124,67 @@ int main(void) {
         if (tfd >= 0 && touch_poll(tfd, &t)) {
             if (t.down && t.x >= 0 && t.y >= 0) {
                 int fx, fy; touch_to_fb(&t, fb.w, fb.h, &fx, &fy);
-                if (!prev_down) {                              /* press edge */
-                    int hit = -1;
-                    for (int i = 0; i < NBTN; i++)
-                        if (in_btn(&btns[i], fx, fy)) { hit = i; break; }
-                    if (hit >= 0) {
-                        btn_t *b = &btns[hit];
-                        dragging = 0;
-                        if (b->kind == K_TOGGLE) {
-                            b->state = !b->state;
-                            cardv_send(b->state ? b->code : b->code_off, NULL, 0);
-                            fprintf(stderr, ">> %s %s (code=%#x)\n", b->name,
-                                    b->state ? "ON" : "OFF",
-                                    b->state ? b->code : b->code_off);
-                        } else {
-                            cardv_send(b->code, NULL, 0);
-                            if (b->kind == K_VIEW) active_view = hit;
-                            fprintf(stderr, ">> %s (code=%#x)\n", b->name, b->code);
+                int sx, sy; cv_inv(&c, fx, fy, &sx, &sy);
+                if (!prev_down) {                          /* press edge */
+                    if (sy >= TB_TOP) {                    /* toolbar */
+                        int i = sx / CELLW; if (i >= NT) i = NT - 1; if (i < 0) i = 0;
+                        dragging = 0; pressed = i;
+                        switch (i) {
+                        case T_REC:
+                            rec_on = !rec_on;
+                            cardv_send(rec_on ? CARDV_REC_ON : CARDV_REC_OFF, NULL, 0);
+                            fprintf(stderr, ">> REC %s\n", rec_on ? "ON" : "OFF"); break;
+                        case T_VIEW:
+                            view = (view + 1) % NVIEW; pos = 0;
+                            cardv_send(views[view].code, NULL, 0);
+                            fprintf(stderr, ">> view: %s (%#x)\n", views[view].name, views[view].code); break;
+                        case T_SNAP:
+                            cardv_send(CARDV_CAPTURE, NULL, 0);
+                            fprintf(stderr, ">> snapshot (0x401)\n"); break;
+                        case T_LOCK:
+                            cardv_send(CARDV_LOCK, NULL, 0);
+                            fprintf(stderr, ">> lock (0x601)\n"); break;
+                        case T_MIC:
+                            mic_on = !mic_on;
+                            fprintf(stderr, ">> mic %s (no cardv code yet)\n", mic_on ? "ON" : "OFF"); break;
+                        case T_BRIGHT:
+                            fprintf(stderr, ">> brightness (todo)\n"); break;
+                        case T_SET:
+                            fprintf(stderr, ">> settings (todo)\n"); break;
                         }
-                        draw_all(&fb, active_view, reversing);
-                    } else if (btns[active_view].zoom || reversing) {   /* begin pan */
-                        dragging = 1; last_fx = fx;
+                        draw_ui(&c, view, rec_on, mic_on, pressed, reversing);
+                    } else {                               /* video area -> pan */
+                        dragging = 1; last_fx = fx; acc = 0;
                     }
-                } else if (dragging) {                         /* pan move */
-                    int dy = fx - last_fx;
-                    if (dy > PAN_DEADZONE || dy < -PAN_DEADZONE) {
-                        last_fx = fx;
-                        int d = dy * PAN_DIR;
-                        char buf[16];
-                        int n = snprintf(buf, sizeof buf, "%d", d);
-                        cardv_send(CARDV_PAN_Y, buf, n);
-                        fprintf(stderr, ">> pan dy=%d (0xa1e) view=%s rev=%d\n",
-                                d, btns[active_view].name, reversing);
+                } else if (dragging) {                     /* pan move */
+                    int cont = views[view].cont || reversing;
+                    if (cont) {
+                        int dy = fx - last_fx;
+                        if (dy > PAN_DEADZONE || dy < -PAN_DEADZONE) {
+                            last_fx = fx;
+                            int d = dy * PAN_DIR;
+                            char buf[16]; int n = snprintf(buf, sizeof buf, "%d", d);
+                            cardv_send(CARDV_PAN_Y, buf, n);
+                            fprintf(stderr, ">> pan dy=%d (0xa1e) view=%s\n", d, views[view].name);
+                        }
+                    } else {                               /* discrete %3: 0xa1c/0xa1d */
+                        acc += fx - last_fx; last_fx = fx;
+                        while (acc >= PAN_STEP || acc <= -PAN_STEP) {
+                            int dir = acc > 0 ? 1 : -1;
+                            acc -= dir * PAN_STEP;
+                            pos += dir * PAN_DIR;
+                            int m = ((pos % 3) + 3) % 3;
+                            int code = m == 1 ? CARDV_PAN_A : m == 2 ? CARDV_PAN_B : 0;
+                            if (code) {
+                                cardv_send(code, NULL, 0);
+                                fprintf(stderr, ">> front/preset pos=%d -> %#x view=%s\n",
+                                        pos, code, views[view].name);
+                            }
+                        }
                     }
                 }
                 prev_down = 1;
-            } else {
-                prev_down = 0; dragging = 0;
-            }
+            } else { prev_down = 0; dragging = 0; }
         }
         usleep(16000);
     }
