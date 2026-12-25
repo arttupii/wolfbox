@@ -33,6 +33,15 @@ DASHCAM_SSID="WOLFBOX-G850pro-9749" DASHCAM_PASS="12345678" \
 Get `<stock-euiapp>` from the firmware extraction, or copy it off the device
 (`/oneed_cust/UI/ol_ui/euiapp`).
 
+### Version safety — do NOT update firmware
+The patch addresses are hard-coded for the analysed euiapp build. **A newer
+firmware would have different addresses**, so updating would break the patch, not
+help it. The patcher guards against this: it checks a byte signature at the detour
+site (`0x2fe4e`) and an anchor (`0x29c0e`) and **refuses** if they don't match,
+printing the input's sha1. If it refuses, pull the euiapp off *your* device and
+send it — the addresses get re-derived for your exact build. Best practice: patch
+the euiapp pulled from your own device; the guard confirms the match.
+
 ## Calibration
 The offset source is correct; only sign and scale may need tuning on device:
 - `--sign -` (default, matches the ADAS `coord - origin`) or `--sign +`

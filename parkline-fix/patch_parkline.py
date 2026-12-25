@@ -26,6 +26,13 @@ PT_LOAD     = 1
 PF_RX       = 5
 PT_Y = [0x2a, 0x2e, 0x32, 0x36]   # hi16 Y of points stored at this+0x28,0x2c,0x30,0x34
 
+# signature: exact bytes this patch expects at the detour site, so we never patch
+# a different euiapp build. 0x2fe4e: str r3,[r4,#0x34] ; b 0x2fe92
+DETOUR_EXPECT = bytes.fromhex("63631fe0")
+# and a second anchor: Check_Screen_location's "rsb r3,#0x258" (0x258-Roffset) @ 0x29c0e
+ANCHOR_VA = 0x29c0e
+ANCHOR_EXPECT = bytes.fromhex("c3f51673")   # rsb.w r3, r3, #0x258
+
 
 def build_cave(va, sign, shift):
     op = "subs" if sign == "-" else "adds"
@@ -55,9 +62,34 @@ def main():
                     help="apply origin as y-off (default '-', matching ADAS)")
     ap.add_argument("--shift", type=int, default=0,
                     help="right-shift the offset before applying (scale tuning)")
+    ap.add_argument("--force", action="store_true",
+                    help="patch even if the version signature doesn't match (DANGER)")
     a = ap.parse_args()
 
     buf = bytearray(open(a.euiapp, "rb").read())
+
+    # version guard: refuse to patch a euiapp this patch wasn't built for, so we
+    # never corrupt a different firmware build. Addresses are hard-coded for the
+    # analysed build; a different one needs the addresses re-derived.
+    import hashlib
+    def at(va, n):
+        o = va - EXEC_VBASE
+        return bytes(buf[o:o + n])
+    det_ok = at(DETOUR_VA, 4) == DETOUR_EXPECT
+    anc_ok = at(ANCHOR_VA, 4) == ANCHOR_EXPECT
+    print(f"input: {a.euiapp}  {len(buf)} bytes  sha1={hashlib.sha1(buf).hexdigest()[:12]}")
+    print(f"  detour site {DETOUR_VA:#x}: {at(DETOUR_VA,4).hex()} "
+          f"({'OK' if det_ok else 'MISMATCH, expected '+DETOUR_EXPECT.hex()})")
+    print(f"  anchor {ANCHOR_VA:#x}: {at(ANCHOR_VA,4).hex()} "
+          f"({'OK' if anc_ok else 'MISMATCH, expected '+ANCHOR_EXPECT.hex()})")
+    if not (det_ok and anc_ok):
+        if not a.force:
+            sys.exit("\nREFUSING: this euiapp is a different build than the patch was\n"
+                     "made for (addresses won't match). Do NOT update firmware. Instead\n"
+                     "send me THIS euiapp (pull /oneed_cust/UI/ol_ui/euiapp off the\n"
+                     "device) and I'll re-derive the addresses for your exact build.\n"
+                     "Use --force only if you know the addresses still match.")
+        print("  --force: proceeding despite signature mismatch")
 
     cave = build_cave(CAVE_VA, a.sign, a.shift)
     # append page-aligned
