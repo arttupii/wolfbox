@@ -27,15 +27,22 @@ echo ">> Wi-Fi iface: $WIFI_DEV   currently on: ${ORIG:-<none>}"
 
 # Where to return after the command: HOME_SSID if set, else the original network.
 restore() {
-  local target="${HOME_SSID:-$ORIG}"
-  if [ -n "$target" ] && ! printf '%s' "$target" | grep -qi 'not associated'; then
-    echo ">> switching back to: $target"
+  local target="${HOME_SSID:-$ORIG}" cur i
+  [ -n "$target" ] || return 0
+  printf '%s' "$target" | grep -qi 'not associated' && return 0
+  echo ">> switching back to: $target"
+  for i in 1 2 3; do
     if [ -n "${HOME_PASS:-}" ]; then
       networksetup -setairportnetwork "$WIFI_DEV" "$target" "$HOME_PASS" >/dev/null 2>&1 || true
     else
       networksetup -setairportnetwork "$WIFI_DEV" "$target" >/dev/null 2>&1 || true
     fi
-  fi
+    sleep 3
+    cur=$(networksetup -getairportnetwork "$WIFI_DEV" | sed 's/^Current Wi-Fi Network: //')
+    [ "$cur" = "$target" ] && { echo ">> back on: $cur"; return 0; }
+  done
+  echo ">> WARNING: still on '${cur:-?}', not '$target'. If MiniMe is secured and"
+  echo "   not in the keychain, pass HOME_PASS=... ; or switch Wi-Fi manually."
 }
 trap restore EXIT
 

@@ -1,15 +1,11 @@
-/* main.c — Milestone 1 diagnostic for the custom WOLFBOX G850 Pro UI.
- *
- * We draw to /dev/fb0. Nothing was visible yet, so this build first proves the
- * layer is actually presented by filling the whole screen OPAQUE:
- *   1) solid RED   (3 s)  — if the mirror turns red, the fb layer displays.
- *   2) solid GREEN (3 s)
- *   3) transparent + a banner/crosshair/guide-lines over the live video, then loop.
- * Each step calls fb_flush() (FBIOPAN_DISPLAY) in case the fb is double-buffered.
- * Ctrl-C exits (clears the layer).
+/* main.c — Milestone 2: touch. Reads /dev/input/event0 (GT911) and draws a dot
+ * where you touch, over the live video. The first touch events are logged raw to
+ * stderr so we can calibrate axis range/orientation vs the 480x1920 (rotated) fb.
+ * Keeps the backlight on. Ctrl-C exits.
  */
 #include "fb.h"
 #include "bl.h"
+#include "input.h"
 #include <stdio.h>
 #include <signal.h>
 #include <unistd.h>
@@ -17,36 +13,39 @@
 static volatile int g_run = 1;
 static void on_sig(int s) { (void)s; g_run = 0; }
 
+static void dot(fb_t *fb, int x, int y, uint32_t c) {
+    fb_fill_rect(fb, x - 7, y - 7, 14, 14, c);
+}
+
 int main(void) {
     signal(SIGINT, on_sig);
     signal(SIGTERM, on_sig);
 
     fb_t fb;
     if (fb_open(&fb, "/dev/fb0") != 0) return 1;
-    bl_init();   /* keep the backlight on (cardv would otherwise time it out) */
+    bl_init();
+    int tfd = touch_open(NULL);
 
-    fprintf(stderr, "step 1: whole screen RED\n");
-    fb_clear(&fb, CLR_RED);   fb_flush(&fb);   sleep(3);
-
-    fprintf(stderr, "step 2: whole screen GREEN\n");
-    fb_clear(&fb, CLR_GREEN); fb_flush(&fb);   sleep(3);
-
-    fprintf(stderr, "step 3: transparent + overlay\n");
     fb_clear(&fb, CLR_TRANSPARENT);
-    fb_fill_rect(&fb, 0, 0, fb.w, 80, CLR_RED);           /* banner */
-    int cx = fb.w / 2, cy = fb.h / 2;
-    fb_hline(&fb, cx - 50, cx + 50, cy, 4, CLR_WHITE);    /* crosshair */
-    fb_fill_rect(&fb, cx - 2, cy - 50, 4, 100, CLR_WHITE);
-    int bottom = fb.h - 1;
-    fb_line(&fb, cx - 140, bottom - 40, cx - 50, bottom - 400, 4, CLR_GREEN);
-    fb_line(&fb, cx + 140, bottom - 40, cx + 50, bottom - 400, 4, CLR_GREEN);
+    fb_fill_rect(&fb, 0, 0, fb.w, 60, CLR_RED);   /* banner = our build */
     fb_flush(&fb);
 
-    fprintf(stderr, "own-ui M1 running (%ux%u). Ctrl-C to exit.\n", fb.w, fb.h);
-    while (g_run) { bl_keepalive(); usleep(500000); }   /* keep screen on, ~2 Hz */
+    fprintf(stderr, "own-ui M2 (touch) running (%ux%u). Touch the screen.\n", fb.w, fb.h);
+
+    touch_t t = { -1, -1, 0 };
+    while (g_run) {
+        bl_keepalive();
+        if (tfd >= 0 && touch_poll(tfd, &t) && t.down && t.x >= 0 && t.y >= 0) {
+            /* raw coords for now (mapping calibrated once we see the ranges) */
+            dot(&fb, t.x, t.y, CLR_GREEN);
+            fb_flush(&fb);
+        }
+        usleep(16000);   /* ~60 Hz */
+    }
 
     fb_clear(&fb, CLR_TRANSPARENT); fb_flush(&fb);
+    touch_close(tfd);
     fb_close(&fb);
-    fprintf(stderr, "own-ui M1 exit.\n");
+    fprintf(stderr, "own-ui M2 exit.\n");
     return 0;
 }
