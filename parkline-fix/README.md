@@ -20,9 +20,10 @@ binary is never modified — output is `euiapp.patched`, run from /tmp (reversib
 
 ## Usage
 Input can be the **firmware .bin directly** (recommended) or an euiapp ELF.
+Dependencies (keystone-engine, capstone, pyelftools, ubi_reader) **install
+themselves on first run** — no manual `pip` needed (set `PARKLINE_NO_INSTALL=1`
+to opt out and manage them yourself).
 ```sh
-pip install keystone-engine capstone pyelftools ubi_reader
-
 # straight from the firmware .bin (parses the U-Boot script, carves the
 # oneed_cust UBIFS, extracts euiapp with ubireader, then patches):
 python3 parkline-fix/patch_parkline.py <firmware.bin> -o /tmp/euiapp.patched

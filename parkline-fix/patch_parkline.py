@@ -19,10 +19,42 @@ Input may be either the euiapp ELF, or the SigmaStar SD-image firmware .bin — 
 patcher parses the U-Boot script, carves the oneed_cust UBIFS, and extracts euiapp
 with ubireader automatically (offsets read from the script, so any version works).
 
+Dependencies (keystone-engine, capstone, pyelftools, ubi_reader) auto-install on
+first run; set PARKLINE_NO_INSTALL=1 to manage them yourself.
+
 Usage:  python3 patch_parkline.py <euiapp|firmware.bin> [-o out] [--sign +|-] [--shift N]
-Needs:  pip install keystone-engine capstone pyelftools ubi_reader
 """
 import sys, struct, argparse, hashlib, re, subprocess, tempfile, os, shutil
+import importlib.util
+
+
+def _ensure_deps():
+    """Auto-install missing Python deps (keystone/capstone/pyelftools/ubi_reader)."""
+    need = {  # import-name -> pip-name
+        "keystone": "keystone-engine",
+        "capstone": "capstone",
+        "elftools": "pyelftools",
+        "ubireader": "ubi_reader",
+    }
+    missing = [pip for mod, pip in need.items() if importlib.util.find_spec(mod) is None]
+    if not missing:
+        return
+    if os.environ.get("PARKLINE_NO_INSTALL"):
+        sys.exit("ERROR: missing deps %s (PARKLINE_NO_INSTALL set). "
+                 "pip install %s" % (missing, " ".join(missing)))
+    print("installing missing deps: %s" % " ".join(missing))
+    for flags in ([], ["--user"], ["--break-system-packages"]):
+        try:
+            subprocess.check_call([sys.executable, "-m", "pip", "install", *flags, *missing])
+            return
+        except subprocess.CalledProcessError:
+            continue
+    sys.exit("ERROR: could not auto-install %s — install them manually:\n"
+             "  pip install %s" % (missing, " ".join(missing)))
+
+
+_ensure_deps()
+
 from keystone import Ks, KS_ARCH_ARM, KS_MODE_THUMB
 import capstone
 from elftools.elf.elffile import ELFFile
@@ -35,6 +67,27 @@ UBIFS_MAGIC  = bytes.fromhex("31181006")   # 0x06101831 LE
 
 def die(msg):
     sys.exit("ERROR: " + msg)
+
+
+def _find_cli(name):
+    """Locate a console script, incl. pip --user script dirs not on PATH."""
+    import sysconfig
+    hit = shutil.which(name)
+    if hit:
+        return hit
+    dirs = set()
+    for scheme in (None, "posix_user"):
+        try:
+            dirs.add(sysconfig.get_path("scripts") if scheme is None
+                     else sysconfig.get_path("scripts", scheme=scheme))
+        except Exception:
+            pass
+    dirs.add(os.path.expanduser("~/.local/bin"))
+    for d in dirs:
+        p = os.path.join(d or "", name)
+        if os.path.isfile(p):
+            return p
+    return None
 
 
 def extract_euiapp_from_firmware(binpath, workdir):
@@ -59,11 +112,11 @@ def extract_euiapp_from_firmware(binpath, workdir):
     ubifs = os.path.join(workdir, "oneed_cust.ubifs")
     open(ubifs, "wb").write(blob)
     outdir = os.path.join(workdir, "fs")
-    if not shutil.which("ubireader_extract_files"):
-        die("ubireader not installed — run:  pip install ubi_reader")
+    cli = _find_cli("ubireader_extract_files")
+    if not cli:
+        die("ubireader not on PATH after install — run:  pip install ubi_reader")
     print(f"firmware: oneed_cust UBIFS @ {off:#x} ({size:#x} bytes) -> ubireader")
-    r = subprocess.run(["ubireader_extract_files", "-k", "-o", outdir, ubifs],
-                       capture_output=True, text=True)
+    r = subprocess.run([cli, "-k", "-o", outdir, ubifs], capture_output=True, text=True)
     euiapp = os.path.join(outdir, EUIAPP_IN_FS)
     if not os.path.isfile(euiapp):
         die(f"ubireader did not produce {EUIAPP_IN_FS}\n{r.stdout}\n{r.stderr}")
