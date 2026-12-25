@@ -1,38 +1,40 @@
-/* fb.h — minimal /dev/fb0 framebuffer access for the WOLFBOX G850 Pro UI layer.
+/* fb.h — /dev/fb0 access for the WOLFBOX G850 Pro UI layer.
  *
- * The device's UI layer is a standard Linux framebuffer (see fbdev.ini):
- *   480 x 1920, ARGB1555 (16-bit), hardware-composited over cardv's video layers.
- * We draw our own pixels here; alpha bit 0 = transparent (video shows through),
- * alpha bit 1 = opaque. No vendor SDK needed for the UI itself.
+ * The real device framebuffer reports 32 bpp (not the ARGB1555 fbdev.ini claims),
+ * so we detect bpp + the RGBA bitfields at runtime and pack colours accordingly.
+ * Colours are passed as ARGB8888 (0xAARRGGBB) and converted to the native format.
+ * Alpha 0 = transparent (video shows through), 0xFF = opaque.
  */
 #ifndef FB_H
 #define FB_H
 #include <stdint.h>
 
+typedef struct { uint32_t off, len; } fb_field_t;
+
 typedef struct {
     int       fd;
-    uint16_t *mem;        /* mmap'd, ARGB1555 pixels */
-    uint32_t  w, h;       /* visible resolution (from ioctl) */
-    uint32_t  stride_px;  /* line length in pixels */
+    uint8_t  *mem;
+    uint32_t  w, h;            /* visible resolution */
+    uint32_t  bypp;            /* bytes per pixel (2 or 4) */
+    uint32_t  stride_bytes;    /* bytes per row */
     uint32_t  size_bytes;
+    fb_field_t r, g, b, a;     /* native channel offsets/lengths */
 } fb_t;
 
-/* ARGB1555 helpers (A=bit15, R=10..14, G=5..9, B=0..4) */
-static inline uint16_t rgb1555(int opaque, int r, int g, int b) {
-    return (uint16_t)((opaque ? 0x8000 : 0) |
-                      ((r & 0x1f) << 10) | ((g & 0x1f) << 5) | (b & 0x1f));
-}
-#define CLR_TRANSPARENT 0x0000
-#define CLR_WHITE       rgb1555(1,31,31,31)
-#define CLR_RED         rgb1555(1,31,0,0)
-#define CLR_GREEN       rgb1555(1,0,31,0)
+/* ARGB8888 colour literals */
+#define ARGB(A,R,G,B) ((uint32_t)(((uint32_t)(A)<<24)|((uint32_t)(R)<<16)|((uint32_t)(G)<<8)|(uint32_t)(B)))
+#define CLR_TRANSPARENT ARGB(0,0,0,0)
+#define CLR_WHITE       ARGB(255,255,255,255)
+#define CLR_RED         ARGB(255,255,0,0)
+#define CLR_GREEN       ARGB(255,0,255,0)
+#define CLR_BLUE        ARGB(255,0,0,255)
 
 int  fb_open(fb_t *fb, const char *path);   /* path NULL -> "/dev/fb0" */
 void fb_close(fb_t *fb);
-void fb_clear(fb_t *fb, uint16_t color);
-void fb_put(fb_t *fb, int x, int y, uint16_t color);
-void fb_fill_rect(fb_t *fb, int x, int y, int w, int h, uint16_t color);
-void fb_hline(fb_t *fb, int x0, int x1, int y, int thick, uint16_t color);
-void fb_line(fb_t *fb, int x0, int y0, int x1, int y1, int thick, uint16_t color);
+void fb_clear(fb_t *fb, uint32_t argb);
+void fb_put(fb_t *fb, int x, int y, uint32_t argb);
+void fb_fill_rect(fb_t *fb, int x, int y, int w, int h, uint32_t argb);
+void fb_hline(fb_t *fb, int x0, int x1, int y, int thick, uint32_t argb);
+void fb_line(fb_t *fb, int x0, int y0, int x1, int y1, int thick, uint32_t argb);
 
 #endif
