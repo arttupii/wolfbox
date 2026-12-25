@@ -1,10 +1,11 @@
 /* main.c — view switching + rear-zoom vertical pan.
  *
- * Buttons along one short fb edge: front / both / rear-zoom.
- *   0xa02 front, 0xa01 both, 0xa03 rear-zoom.
- * When rear-zoom is active, dragging a finger vertically (physical up/down =
- * fb x-axis) sends cardv 0xa1e with an ASCII decimal Y, replicating
- * app_pip_tpmoveY's zoom path. Direction/scale are first-cut; we tune on device.
+ * Buttons along one short fb edge: front / both / rear-zoom (0xa02 / 0xa01 / 0xa03).
+ *
+ * Vertical pan replicates eview_stream_media::onMouseMove -> app_pip_tpmoveY:
+ *   dy = curY - lastY;  if (|dy| <= 5) ignore;  send 0xa1e "%d" = dy (RELATIVE
+ *   pixel delta); lastY = curY only when a delta is sent. cardv keeps the
+ *   absolute crop position and applies the delta.
  *
  * Ctrl-C exits.
  */
@@ -29,12 +30,9 @@ static btn_t btns[NBTN] = {
     { 400, 1300, 75, 600, CARDV_VIEW_3, CLR_RED,   "rear-zoom" }, /* 0xa03 */
 };
 
-/* vertical-pan tuning (discrete steps; mapping found on device) */
-#define PAN_PX_PER_STEP 22    /* finger travel (fb_x) per ±1 step        */
-#define PAN_MIN         -6
-#define PAN_MAX         48
-#define PAN_START       0     /* start at 0 so both directions are reachable */
-#define PAN_DIR         (+1)  /* flip to -1 if drag direction feels wrong */
+/* pan tuning — matches the firmware's onMouseMove */
+#define PAN_DEADZONE 5     /* ignore |dy| <= 5 px, like the original */
+#define PAN_DIR      (-1)  /* firmware sends raw dy; flip here if direction feels wrong */
 
 static void draw_btn(fb_t *fb, const btn_t *b, int active) {
     fb_fill_rect(fb, b->x, b->y, b->w, b->h, b->col);
@@ -47,19 +45,9 @@ static void draw_btn(fb_t *fb, const btn_t *b, int active) {
     }
 }
 
-/* pan indicator: a white tick near the opposite edge, fb_x = f(vy) */
-static void draw_pan(fb_t *fb, int vy, int show) {
-    fb_fill_rect(fb, 0, 0, 40, fb->h, CLR_TRANSPARENT);   /* clear strip */
-    if (!show) return;
-    int px = 4 + (long)(vy - PAN_MIN) * (fb->w / 2 - 8) / (PAN_MAX - PAN_MIN);
-    if (px < 0) px = 0;
-    fb_fill_rect(fb, px, 20, 10, fb->h - 40, CLR_WHITE);
-}
-
-static void draw_all(fb_t *fb, int active, int vy) {
+static void draw_all(fb_t *fb, int active) {
     fb_clear(fb, CLR_TRANSPARENT);
     for (int i = 0; i < NBTN; i++) draw_btn(fb, &btns[i], i == active);
-    draw_pan(fb, vy, active == B_REARZOOM);
     fb_flush(fb);
 }
 
@@ -76,12 +64,12 @@ int main(void) {
     int tfd = touch_open(NULL);
     cardv_open();
 
-    int active = -1, vy = PAN_START;
-    draw_all(&fb, active, vy);
+    int active = -1;
+    draw_all(&fb, active);
     fprintf(stderr, "own-ui: tap front/both/rear-zoom; in rear-zoom drag up/down to pan.\n");
 
     touch_t t = { -1, -1, 0 };
-    int prev_down = 0, dragging = 0, last_fx = 0, acc = 0;
+    int prev_down = 0, dragging = 0, last_fx = 0;
 
     while (g_run) {
         bl_keepalive();
@@ -95,27 +83,21 @@ int main(void) {
                     if (onbtn >= 0) {
                         cardv_send(btns[onbtn].code, NULL, 0);
                         active = onbtn; dragging = 0;
-                        draw_all(&fb, active, vy);
+                        draw_all(&fb, active);
                         fprintf(stderr, ">> view: %s (code=%#x)\n",
                                 btns[onbtn].name, btns[onbtn].code);
-                    } else if (active == B_REARZOOM) {         /* start pan drag */
-                        dragging = 1; last_fx = fx; acc = 0;
+                    } else if (active == B_REARZOOM) {         /* begin pan */
+                        dragging = 1; last_fx = fx;
                     }
-                } else if (dragging) {                         /* pan drag move */
-                    acc += (fx - last_fx); last_fx = fx;
-                    while (acc >= PAN_PX_PER_STEP || acc <= -PAN_PX_PER_STEP) {
-                        int dir = acc > 0 ? 1 : -1;
-                        acc -= dir * PAN_PX_PER_STEP;
-                        int nv = vy + dir * PAN_DIR;
-                        if (nv < PAN_MIN) nv = PAN_MIN;
-                        if (nv > PAN_MAX) nv = PAN_MAX;
-                        if (nv == vy) continue;                /* clamped: stop */
-                        vy = nv;
+                } else if (dragging) {                         /* pan move */
+                    int dy = fx - last_fx;                     /* physical vertical */
+                    if (dy > PAN_DEADZONE || dy < -PAN_DEADZONE) {
+                        last_fx = fx;                          /* update only on send */
+                        int d = dy * PAN_DIR;
                         char buf[16];
-                        int n = snprintf(buf, sizeof buf, "%d", vy);
+                        int n = snprintf(buf, sizeof buf, "%d", d);
                         cardv_send(CARDV_PAN_Y, buf, n);
-                        draw_pan(&fb, vy, 1); fb_flush(&fb);
-                        fprintf(stderr, ">> pan y=%d (0xa1e)\n", vy);
+                        fprintf(stderr, ">> pan dy=%d (0xa1e)\n", d);
                     }
                 }
                 prev_down = 1;
