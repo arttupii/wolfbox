@@ -16,7 +16,7 @@ CC     = $(CROSS)gcc
 CFLAGS  = -O2 -Wall -Wextra -marm -march=armv7-a -mfpu=neon -mfloat-abi=hard
 LDFLAGS = -static
 
-SRC = src/main.c src/fb.c
+SRC = src/main.c src/fb.c src/bl.c
 OUT = euiapp
 
 $(OUT): $(SRC) src/fb.h

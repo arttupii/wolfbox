@@ -59,7 +59,7 @@ echo ">> toolchain: $CC"
 CFLAGS="-O2 -Wall -Wextra -marm -march=armv7-a -mfpu=neon -mfloat-abi=hard"
 LDFLAGS="-static"
 
-$CC $CFLAGS src/main.c src/fb.c -o euiapp $LDFLAGS
+$CC $CFLAGS src/main.c src/fb.c src/bl.c -o euiapp $LDFLAGS
 echo ">> built ./euiapp"
 file euiapp 2>/dev/null || true
 echo ">> deploy:  ../tools/UploadAndTry.sh ./euiapp"

@@ -9,6 +9,7 @@
  * Ctrl-C exits (clears the layer).
  */
 #include "fb.h"
+#include "bl.h"
 #include <stdio.h>
 #include <signal.h>
 #include <unistd.h>
@@ -22,6 +23,7 @@ int main(void) {
 
     fb_t fb;
     if (fb_open(&fb, "/dev/fb0") != 0) return 1;
+    bl_init();   /* keep the backlight on (cardv would otherwise time it out) */
 
     fprintf(stderr, "step 1: whole screen RED\n");
     fb_clear(&fb, CLR_RED);   fb_flush(&fb);   sleep(3);
@@ -41,7 +43,7 @@ int main(void) {
     fb_flush(&fb);
 
     fprintf(stderr, "own-ui M1 running (%ux%u). Ctrl-C to exit.\n", fb.w, fb.h);
-    while (g_run) sleep(1);
+    while (g_run) { bl_keepalive(); usleep(500000); }   /* keep screen on, ~2 Hz */
 
     fb_clear(&fb, CLR_TRANSPARENT); fb_flush(&fb);
     fb_close(&fb);

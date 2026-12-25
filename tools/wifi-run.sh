@@ -25,10 +25,16 @@ WIFI_DEV=$(networksetup -listallhardwareports \
 ORIG=$(networksetup -getairportnetwork "$WIFI_DEV" | sed 's/^Current Wi-Fi Network: //')
 echo ">> Wi-Fi iface: $WIFI_DEV   currently on: ${ORIG:-<none>}"
 
+# Where to return after the command: HOME_SSID if set, else the original network.
 restore() {
-  if [ -n "${ORIG:-}" ] && ! printf '%s' "$ORIG" | grep -qi 'not associated'; then
-    echo ">> switching back to: $ORIG"
-    networksetup -setairportnetwork "$WIFI_DEV" "$ORIG" >/dev/null 2>&1 || true
+  local target="${HOME_SSID:-$ORIG}"
+  if [ -n "$target" ] && ! printf '%s' "$target" | grep -qi 'not associated'; then
+    echo ">> switching back to: $target"
+    if [ -n "${HOME_PASS:-}" ]; then
+      networksetup -setairportnetwork "$WIFI_DEV" "$target" "$HOME_PASS" >/dev/null 2>&1 || true
+    else
+      networksetup -setairportnetwork "$WIFI_DEV" "$target" >/dev/null 2>&1 || true
+    fi
   fi
 }
 trap restore EXIT
