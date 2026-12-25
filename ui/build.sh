@@ -26,9 +26,9 @@ cd "$(dirname "$0")"
 CANDIDATES=(
   "${CROSS:-}"
   "${1:-}"
-  arm-unknown-linux-gnueabihf-
   arm-unknown-linux-musleabihf-
   arm-linux-musleabihf-
+  arm-unknown-linux-gnueabihf-
   arm-linux-gnueabihf-
   armv7-unknown-linux-gnueabihf-
 )

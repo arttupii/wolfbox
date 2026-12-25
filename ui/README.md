@@ -26,14 +26,17 @@ macOS (Homebrew) — prebuilt, recommended:
 
 ```sh
 brew tap messense/macos-cross-toolchains
-brew install arm-unknown-linux-gnueabihf     # -> arm-unknown-linux-gnueabihf-gcc
-# musl variant (static, no glibc at all) also works:
-# brew install arm-unknown-linux-musleabihf
+brew install arm-unknown-linux-musleabihf    # -> arm-unknown-linux-musleabihf-gcc (preferred)
 ```
 
-We link `-static`, so the glibc toolchain already produces a device-independent
-binary for M1 (libc only). Note: Homebrew removed formula `--with-*` options, so the
-old `musl-cross --with-arm-hf` no longer works — use the tap above.
+**Use the musl toolchain, not glibc.** The device kernel is **4.9.227**, but the
+messense *glibc* toolchain is built with `--enable-kernel=5.10`, so a static glibc
+binary aborts on the device with `FATAL: kernel too old`. musl has no kernel-minimum
+gate, so a static musl binary runs fine on the old kernel. (The glibc formula
+`arm-unknown-linux-gnueabihf` builds, but the result won't run here.)
+
+Homebrew removed formula `--with-*` options, so the old `musl-cross --with-arm-hf`
+no longer works — use the tap above.
 
 Linux (Debian/Ubuntu): `sudo apt install gcc-arm-linux-gnueabihf`
 
