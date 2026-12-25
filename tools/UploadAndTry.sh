@@ -52,7 +52,7 @@ REMOTE_CMD="killall euiapp 2>/dev/null; sleep 1; kill -9 \$(ps | grep '[e]uiapp'
   printf '\n';            sleep 1     # tyhjä salasana
   printf '%s\n' "$REMOTE_CMD"; sleep 3
   printf 'exit\n';        sleep 1
-} | nc "$DEV" "$TELNET_PORT" 2>/dev/null | sed -n 's/.*\(UPLOADANDTRY_OK\).*/>> Laite kuittasi: \1/p'
+} | nc "$DEV" "$TELNET_PORT" 2>/dev/null | LC_ALL=C sed -n 's/.*\(UPLOADANDTRY_OK\).*/>> Laite kuittasi: \1/p' || true
 
 echo ">> Valmis. $REMOTE_DIR/euiapp koskematon; uusi ajossa $TMP:stä."
 echo ">> Palautus normaaliin: killall euiapp; cd $REMOTE_DIR \&\& setsid ./euiapp \&   (tai reboot)"

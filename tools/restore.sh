@@ -22,6 +22,6 @@ echo ">> Palautetaan stock euiapp laitteella ($DEV)..."
   printf '\n';      sleep 1
   printf '%s\n' "$REMOTE_CMD"; sleep 2
   printf 'exit\n';  sleep 1
-} | nc "$DEV" "$TELNET_PORT" 2>/dev/null | sed -n 's/.*\(RESTORE_OK\).*/>> Laite kuittasi: \1/p'
+} | nc "$DEV" "$TELNET_PORT" 2>/dev/null | LC_ALL=C sed -n 's/.*\(RESTORE_OK\).*/>> Laite kuittasi: \1/p' || true
 
 echo ">> Valmis. Alkuperäinen UI ajossa."
