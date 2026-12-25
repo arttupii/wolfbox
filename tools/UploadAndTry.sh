@@ -42,18 +42,20 @@ sleep 1
 echo ">> Mac: $MACIP:$HTTP_PORT   Laite: $DEV"
 echo ">> Killataan vanha, haetaan uusi -> $TMP, käynnistetään (alkuperäistä ei kosketa)..."
 
-# Yhden rivin komentoketju laitteelle:
-# - tapa KAIKKI euiapp-prosessit: alkuperäinen JA /tmp:stä ajettu uusi (jos käynnissä)
-# - killall nimellä + pakotettu kill -9 ps-haulla varmistukseksi
-REMOTE_CMD="killall euiapp 2>/dev/null; sleep 1; kill -9 \$(ps | grep '[e]uiapp' | awk '{print \$1}') 2>/dev/null; wget -q http://$MACIP:$HTTP_PORT/euiapp -O $TMP && chmod 755 $TMP && cd $REMOTE_DIR && setsid $TMP >/dev/null 2>&1 & echo UPLOADANDTRY_OK"
+# Yhden rivin komentoketju laitteelle. Kill on PID-pohjainen, koska stock-euiapp
+# näkyy ps:ssä [euiapp] (tyhjä cmdline) eikä killall nimellä osu. wget synkronisesti
+# ja tiedoston olemassaolo tarkistetaan -> oikea OK/FAIL-markkeri.
+REMOTE_CMD="killall euiapp 2>/dev/null; kill -9 \$(ps | grep '[e]uiapp' | awk '{print \$1}') 2>/dev/null; sleep 1; wget -q http://$MACIP:$HTTP_PORT/euiapp -O $TMP; if [ -s $TMP ]; then chmod 755 $TMP; cd $REMOTE_DIR && setsid $TMP >/dev/null 2>&1 & echo DEPLOY_OK; else echo DEPLOY_WGET_FAILED; fi"
 
-# Aja telnetillä: root + tyhjä salasana, sitten komento.
+# Aja telnetillä: root + tyhjä salasana, sitten komento. Pidemmät viiveet, koska
+# busybox telnetd:n login-neuvottelu nielee komentoja jos ne tulevat liian aikaisin.
 {
-  printf 'root\n';        sleep 1     # käyttäjä
-  printf '\n';            sleep 1     # tyhjä salasana
-  printf '%s\n' "$REMOTE_CMD"; sleep 3
+  sleep 2                              # anna telnetd:n esittää login
+  printf 'root\n';        sleep 2      # käyttäjä
+  printf '\n';            sleep 2      # tyhjä salasana
+  printf '%s\n' "$REMOTE_CMD"; sleep 4
   printf 'exit\n';        sleep 1
-} | nc "$DEV" "$TELNET_PORT" 2>/dev/null | LC_ALL=C sed -n 's/.*\(UPLOADANDTRY_OK\).*/>> Laite kuittasi: \1/p' || true
+} | nc "$DEV" "$TELNET_PORT" 2>/dev/null | LC_ALL=C sed -n 's/.*\(DEPLOY_[A-Z_]*\).*/>> Laite: \1/p' || true
 
 echo ">> Valmis. $REMOTE_DIR/euiapp koskematon; uusi ajossa $TMP:stä."
 echo ">> Palautus normaaliin: killall euiapp; cd $REMOTE_DIR \&\& setsid ./euiapp \&   (tai reboot)"
