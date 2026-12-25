@@ -6,13 +6,32 @@
 #include <sys/ioctl.h>
 #include <linux/input.h>
 
-int touch_open(const char *path) {
-    int fd = open(path ? path : "/dev/input/event0", O_RDONLY | O_NONBLOCK);
-    if (fd < 0) { perror("open touch"); return -1; }
-    char name[64] = "?";
+static int open_named(const char *p) {
+    int fd = open(p, O_RDONLY | O_NONBLOCK);
+    if (fd < 0) return -1;
+    char name[128] = "";
     ioctl(fd, EVIOCGNAME(sizeof name), name);
-    fprintf(stderr, "touch: %s = \"%s\"\n", path ? path : "/dev/input/event0", name);
+    fprintf(stderr, "touch: %s = \"%s\"\n", p, name);
     return fd;
+}
+
+int touch_open(const char *path) {
+    if (path) return open_named(path);
+    /* auto-detect the touchscreen (its event node isn't fixed; here it's event2) */
+    for (int i = 0; i < 20; i++) {
+        char p[32]; snprintf(p, sizeof p, "/dev/input/event%d", i);
+        int fd = open(p, O_RDONLY | O_NONBLOCK);
+        if (fd < 0) continue;
+        char name[128] = "";
+        ioctl(fd, EVIOCGNAME(sizeof name), name);
+        if (strstr(name, "Touch") || strstr(name, "touch") || strstr(name, "Goodix")) {
+            fprintf(stderr, "touch: %s = \"%s\"\n", p, name);
+            return fd;
+        }
+        close(fd);
+    }
+    fprintf(stderr, "touch: no touchscreen found, trying /dev/input/event2\n");
+    return open_named("/dev/input/event2");
 }
 
 void touch_close(int fd) { if (fd >= 0) close(fd); }
