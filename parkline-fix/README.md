@@ -8,6 +8,7 @@ staying put. Everything here is designed to run as a patched euiapp from **/tmp*
 - `investigation.md` — reverse-engineering findings and the verdict.
 - `patch_parkline.py` — the binary patcher (PT_NOTE→PT_LOAD code cave + detour).
 - `deploy_patched.sh` — patch the stock euiapp and run it from /tmp with live output.
+- `try.sh` — one-shot calibration runner (Wi-Fi hop + patch + deploy + sign/shift).
 
 ## The patch
 A 48-byte code cave (new R+X segment at vaddr `0x300000`, made by repurposing the
@@ -42,6 +43,17 @@ four point-store offsets, and the join address dynamically. It aborts safely if
 the detour site isn't the expected `str;b`, or if symbols are missing (then send
 the .bin and the fix is re-derived). So updating firmware is fine — just re-run it
 on the new .bin.
+
+## Quick test / calibrate (try.sh)
+```sh
+# first run (give your home Wi-Fi password once):
+HOME_PASS="mypass" parkline-fix/try.sh SigmastarUpgradeSD_SSC8838G.bin
+# then, if needed:
+HOME_PASS="mypass" parkline-fix/try.sh fw.bin + 0     # flip direction
+HOME_PASS="mypass" parkline-fix/try.sh fw.bin - 1     # smaller motion
+```
+Args: `<firmware.bin> [sign +|-] [shift N]`. SSIDs default to the WOLFBOX AP and
+`MiniMe`; override via `DASHCAM_SSID`/`HOME_SSID`/`DASHCAM_PASS` env.
 
 ## Calibration
 The offset source is correct; only sign and scale may need tuning on device:
