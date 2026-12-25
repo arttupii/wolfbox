@@ -22,16 +22,18 @@ See `../docs/ownui-interfaces.md` for the interface map.
 
 Install ONE ARM Linux toolchain.
 
-macOS (Homebrew):
+macOS (Homebrew) — prebuilt, recommended:
 
 ```sh
-# A) static musl — most robust (recommended), no glibc-version worries (builds from source):
-brew install FiloSottile/musl-cross/musl-cross --with-arm-hf      # -> arm-linux-musleabihf-gcc
-
-# B) glibc, prebuilt bottle — fastest to install:
 brew tap messense/macos-cross-toolchains
-brew install arm-unknown-linux-gnueabihf                          # -> arm-unknown-linux-gnueabihf-gcc
+brew install arm-unknown-linux-gnueabihf     # -> arm-unknown-linux-gnueabihf-gcc
+# musl variant (static, no glibc at all) also works:
+# brew install arm-unknown-linux-musleabihf
 ```
+
+We link `-static`, so the glibc toolchain already produces a device-independent
+binary for M1 (libc only). Note: Homebrew removed formula `--with-*` options, so the
+old `musl-cross --with-arm-hf` no longer works — use the tap above.
 
 Linux (Debian/Ubuntu): `sudo apt install gcc-arm-linux-gnueabihf`
 

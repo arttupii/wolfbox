@@ -11,16 +11,11 @@
 #   ./build.sh arm-linux-gnueabihf- # force a toolchain prefix
 #   CROSS=... ./build.sh            # same, via env
 #
-# macOS deps (install ONE toolchain with Homebrew):
-#
-#   # A) musl, static — most robust (recommended), no glibc worries:
-#   brew install FiloSottile/musl-cross/musl-cross --with-arm-hf
-#       -> arm-linux-musleabihf-gcc   (builds from source; takes a while)
-#
-#   # B) glibc, prebuilt bottle — fastest to install:
+# macOS deps (Homebrew, prebuilt — recommended):
 #   brew tap messense/macos-cross-toolchains
-#   brew install arm-unknown-linux-gnueabihf
-#       -> arm-unknown-linux-gnueabihf-gcc
+#   brew install arm-unknown-linux-gnueabihf     # -> arm-unknown-linux-gnueabihf-gcc
+#   # musl variant also works: brew install arm-unknown-linux-musleabihf
+#   # (Homebrew removed formula --with-* options, so musl-cross --with-arm-hf no longer works.)
 #
 # Linux deps (Debian/Ubuntu):
 #   sudo apt install gcc-arm-linux-gnueabihf
@@ -31,8 +26,9 @@ cd "$(dirname "$0")"
 CANDIDATES=(
   "${CROSS:-}"
   "${1:-}"
-  arm-linux-musleabihf-
   arm-unknown-linux-gnueabihf-
+  arm-unknown-linux-musleabihf-
+  arm-linux-musleabihf-
   arm-linux-gnueabihf-
   armv7-unknown-linux-gnueabihf-
 )
