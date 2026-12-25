@@ -63,10 +63,37 @@ lines follow the cropped view.
 This is ideal for the dev loop: euiapp is readable with symbols and hot-swappable
 via `tools/UploadAndTry.sh`.
 
-## Open / next step
+## Confirmed from euiapp (unstripped) — exact fix point
 
-Not yet pinned down (needs a proper decompile): the exact pixel-Y formula in the
-stripped cardv OSD path, and whether the final reversing lines are rasterised by
-cardv (OSD/`DrawLine`) or by euiapp (`MI_GFX`). The next move is to read
-euiapp's `app_TransformPosition` and `eview_set_parkline::onOK` (unstripped) to
-locate the exact transform and the cleanest patch point.
+euiapp draws the backline itself via a symboled `EBackline` class:
+`EBackline::Render(canvas)` ← `EBackline::ToScreen()` ← `app_coord_toScreen()`.
+
+`EBackline::ToScreen` (`0x2fdd8`) maps each stored vertex to screen coordinates by
+calling `app_coord_toScreen(1, coord)` per vertex (4 vertices, two layouts chosen
+by `app_carback_info`) and storing the results at object offsets `0x28`–`0x34`.
+
+`app_coord_toScreen` (`0x56d94`) is a **pure linear scale**, no offset:
+
+```
+sx = (coord.x * displaycfg[+0x64]) >> 11      ; rounded (+0x7ff), Q11 fixed-point
+sy = (coord.y * displaycfg[+0x68]) >> 11
+return pack(sx, sy)
+```
+
+There is **no additive term** — the Y mapping is scale-only. The vertical view
+adjustment is a video **crop-Y** applied in cardv (`MI_SCL_SetInputPortCrop`,
+rear_vp / `Roffset`), which this transform never sees. So the lines scale to fixed
+screen positions while the video pans beneath them → they drift off the ground.
+Confirmed from **both** binaries: two subsystems, no shared offset; the bridge
+field `BackCaroffset` is dead in cardv.
+
+**Fix location:** in euiapp, add the current rear vertical offset (as screen px) to
+the Y produced for the backline — either after each `app_coord_toScreen` call in
+`EBackline::ToScreen`, or in a backline-specific wrapper (don't touch the shared
+`app_coord_toScreen` directly; it's used elsewhere). euiapp already holds the
+rear-vp value (it implements `set rear_vp`), so the whole fix stays in euiapp and
+is hot-swappable via `tools/UploadAndTry.sh`.
+
+Implementation note: we have no euiapp source, so this is a binary patch (insert a
+`sub`/`add` on the Y result in `ToScreen`). Next step: locate where euiapp stores
+the rear-vp offset value and wire it into the `ToScreen` Y path.
