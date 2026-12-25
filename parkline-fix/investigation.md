@@ -43,7 +43,33 @@ cardv shifts the **camera crop** vertically by `Camera.Menu.BackCaroffset` /
 scaled by `>>11` with **no matching vertical shift**, so the image moves under the
 lines. The offset exists only on the cardv side; euiapp's projection never consumes it.
 
+## The dead wiring — found precisely
+
+euiapp keeps two vertical-origin globals, front and rear, exactly parallel:
+- `screenOriginY`     @ `0x84238`  (front)
+- `screenOriginY_Rcw` @ `0x8423c`  (rear / reverse)
+
+**Both are computed and kept live:**
+- `Check_Screen_location` @ `0x29bbc` initialises them from settings:
+  `screenOriginY = 0x258 - Foffset`, `screenOriginY_Rcw = 0x258 - Roffset` (0x258 = 600).
+- `eview_stream_media::onMessage` @ `0x29470` updates them when the user adjusts the
+  vertical view: state byte `[0x39]==1` → `screenOriginY = step*10`; `==2` →
+  `screenOriginY_Rcw = step*10`.
+
+**The front one is consumed; the rear one is not:**
+- `mydraw_ai_adas` @ `0x26db2` applies the front origin to the ADAS overlay:
+  `drawY = coordY - screenOriginY`. The front overlay tracks correctly.
+- **No function applies `screenOriginY_Rcw`.** `EBackline::ToScreen` projects the
+  carback points with no reference to it. So the reverse guide lines never shift —
+  that is the whole bug. The rear origin is computed, updated live, and ignored.
+
+This is the "dead BackCaroffset": not a disabled branch to flip, but a live value
+that was never wired into the backline projection. The matching front path proves
+the intended formula (`coord - origin`).
+
 ## The fix (Option B — code cave + detour)
+Mirror the ADAS path for the backline: in `EBackline::ToScreen`'s **carback branch**,
+apply `screenOriginY_Rcw` to each of the 4 carback points' Y.
 Inject a vertical offset into the **carback** branch of `ToScreen`, before each
 point is projected:
 ```
@@ -54,16 +80,34 @@ for each carback point p (fields +0x00..+0x0c):
 Adding the offset in **model space** (before the scale) is cleanest: one add per
 point, same units as the saved vertices.
 
-### What the stub needs
-1. **The live offset value.** euiapp already references `Camera.Menu.Roffset` /
-   `Camera.Menu.Foffset`; read the reverse offset via `app_setting_get(<id>)`
-   (the vertices use id `0x34`; the Roffset id is TODO) or from cardv's carback
-   status. Must be the value cardv actually crops by.
-2. **Sign + scale calibration** on device (which direction, and whether the offset
-   is 1:1 with the stored-vertex Y units or needs a factor).
-3. **Cave space.** `ToScreen` (0xd0 B) is too tight to edit in place; detour to a
-   cave. Candidates: trailing padding after small functions, or dead carback
-   helpers (`app_disp_small_carback_parkline` path). ~15–25 Thumb instructions.
+### The offset value is already in memory
+No settings lookup needed at draw time: use **`screenOriginY_Rcw` @ `0x8423c`**
+(kept live by `onMessage`). This removes the earlier open question about the Roffset
+`app_setting` id.
+
+### Detour + stub sketch
+`ToScreen` carback branch stores the 4 projected points at `[this+0x28,+0x2c,+0x30,
++0x34]` (each packed x=lo16, y=hi16), then `b 0x2fe92` at `0x2fe50`. Replace that
+branch with a jump to a cave that fixes up the 4 Ys, then returns to `0x2fe92`:
+```
+    ldr   r5, =screenOriginY_Rcw ; r5 = &0x8423c (via GOT/pc-rel)
+    ldr   r5, [r5]               ; off
+    ldr   r4, [this]             ; this ptr (r7+4)
+    ; for p in 0x28,0x2c,0x30,0x34:
+    ldrsh r3, [r4, p+2]          ; y (hi16, signed)
+    subs  r3, r3, r5             ; y - off   (sign per ADAS; calibrate)
+    strh  r3, [r4, p+2]          ; write back hi16
+    ...
+    b     0x2fe92
+```
+Applying after projection (screen space) mirrors the stored-point layout; whether
+the subtract should instead happen on the model-space input (before
+`app_coord_toScreen`) is the one thing to confirm on device — the ADAS path
+subtracts in its own draw space, so start with screen-space subtract and calibrate.
+
+### Cave space
+`ToScreen` (0xd0 B) is too tight to edit in place; detour to a cave. Candidates:
+trailing padding after small functions, or an unused helper. ~15–25 Thumb insns.
 
 ### Deploy
 Patch the euiapp **file**, run it from /tmp with the existing `tools/RunAndWatch.sh`
@@ -81,10 +125,11 @@ Low risk (reversible via /tmp). Main uncertainty is the offset→Y scale, resolv
 iteration.
 
 ## Open items
-- [ ] exact `app_setting_get` id (or cardv status field) for the reverse crop offset
-- [ ] model-space vs screen-space add point (prefer model space, before `>>11`)
-- [ ] cave address + detour encoding
-- [ ] on-device sign/scale calibration
+- [x] offset source → `screenOriginY_Rcw` @ `0x8423c` (live; no settings lookup)
+- [ ] screen-space (after projection) vs model-space (before `app_coord_toScreen`) —
+      start screen-space, confirm on device
+- [ ] cave address + detour encoding (replace `b 0x2fe92` at `0x2fe50`)
+- [ ] on-device sign/scale calibration (ADAS uses `coord - origin`)
 
 ## Key addresses (euiapp)
 | Symbol | Addr |
@@ -97,4 +142,10 @@ iteration.
 | `EBackline::LineProjX` | `0x30406` |
 | `onMSG_BackCar` | `0x34f74` |
 | `view_set_rear_vp` (thunk) | `0x83bcc` |
+| `screenOriginY` (front, used) | `0x84238` |
+| `screenOriginY_Rcw` (rear, **dead for backline**) | `0x8423c` |
+| `Check_Screen_location` (inits origins) | `0x29bbc` |
+| `eview_stream_media::onMessage` (updates origins live) | `0x29470` |
+| `mydraw_ai_adas` (applies front origin: `coord - origin`) | `0x26db2` |
 | backline vertices setting id | `0x34` (`app_setting_get`) |
+| detour point (`b 0x2fe92`) | `0x2fe50` |
