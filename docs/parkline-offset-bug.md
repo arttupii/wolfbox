@@ -95,5 +95,43 @@ rear-vp value (it implements `set rear_vp`), so the whole fix stays in euiapp an
 is hot-swappable via `tools/UploadAndTry.sh`.
 
 Implementation note: we have no euiapp source, so this is a binary patch (insert a
-`sub`/`add` on the Y result in `ToScreen`). Next step: locate where euiapp stores
-the rear-vp offset value and wire it into the `ToScreen` Y path.
+`sub`/`add` on the Y result in `ToScreen`).
+
+## Full mechanism (euiapp draw/recompute path)
+
+```
+EBackline::Load()      = app_setting_get(0x34) -> this+0x10 (4 model vertices) ; then ToScreen
+EBackline::ToScreen()  = per vertex: app_coord_toScreen() = (model*scale)>>11, NO offset
+EBackline::Render()    = draws cached screen coords this+0x28..0x34
+```
+
+Reversing view handlers (anonymous view with `onZoom`/`onInitialize`/`onDrawView`):
+
+- `onDrawView` -> `app_parkline_render` -> `EBackline::Render`
+- `onInitialize` -> `app_parkline_load` + `app_parkline_toScreen`
+- **`onZoom(int)`** toggles a global view-state flag (0/1), then:
+  - `app_disp_small_carback_parkline(flag)` -> sends cardv IPC cmd **`0xa21`** (flag=1)
+    or **`0xa04`** (flag=0) via the IPC sender at `0x13c08`; cardv applies the
+    matching SCL crop-Y.
+  - `app_parkline_load` + `app_parkline_toScreen` (recompute) + `ef_update_unit` (redraw).
+
+So the vertical view in reverse is a **two-position toggle** (not a continuous
+pan), and **the recompute + redraw path is already wired** on every toggle. The
+lines don't move only because `ToScreen` ignores the offset.
+
+## Fix spec (B, live-correct, minimal)
+
+In `EBackline::ToScreen` (or its wrapper `app_parkline_toScreen`): after
+`app_coord_toScreen` returns each packed `(x,y)`, add `ΔY` to the Y half when the
+view-state flag = 1, else add 0, before storing to `this+0x28..0x34`.
+
+- The view-state flag global is readable from `onZoom`'s GOT reference.
+- `ΔY` = the screen-pixel crop difference between cardv positions `0xa04` and
+  `0xa21`. Obtain by one on-device measurement, or by reading cardv's `0xa21`/
+  `0xa04` handlers.
+- Because `onZoom` already calls `toScreen` + `ef_update_unit` on every toggle, the
+  lines shift **live** when the view changes. No daemon, no per-frame hook; option
+  A is unnecessary.
+
+Patch placement: `ToScreen` (`0x2fdd8`, 0xd0 bytes) is full → use a trampoline /
+code cave to add the flag-conditional Y add.
