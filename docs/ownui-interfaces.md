@@ -52,15 +52,27 @@ Two channels (see `../docs/parkline-offset-bug.md` and cardv analysis):
 
 - **Text fifo** `/tmp/cardv_fifo`: `rec 1` / `rec 0`, `rtsp 1`, `adas_enable <n>`,
   `tt <n>`, `quit`.
-- **Message codes** via the IPC sender (stock euiapp calls a send wrapper at
-  `blx 0x13c08`; cardv side sends via `0x4e66c`). Codes seen:
-  - record on `0x0301`, off `0x0302`; capture `0x0401`; lock `0x0601`
-  - reverse view (onZoom 2-state): `0xa04` / `0xa21`
-  - reverse view (pip tpmoveY, 3-state): `0xa1c` / `0xa1d` / `0xa1e`
-  *(confirm the wire format of the send wrapper: code in r0, args r1/r2)*
+- **Message codes** via `IPC_MsgToCardv_SendMsg` (libIPC_msg). Reversed transport
+  — a **System V message queue**, replicable from our own musl binary with raw
+  SysV IPC (no vendor lib needed):
 
-Start with the fifo (trivial from a shell) for M3; reverse the wrapper for the
-binary IPC later.
+  ```c
+  key_t k = ftok("/tmp/Cardv_Recv", 0x112);   // proj id 0x112
+  int   q = msgget(k, 0);                      // cardv created it (IPC_CREAT|0660)
+  struct { long mtype; int32_t code; int32_t len; char data[128]; } m;
+  m.mtype = 1; m.code = <code>; m.len = <n>;   // view switch: len 0
+  msgsnd(q, &m, 8 + m.len, 0);                 // msgsz = 8 + len
+  ```
+
+  Codes: record on `0x0301`, off `0x0302`; capture `0x0401`; lock `0x0601`;
+  reverse view `0xa04` (full rear) / `0xa21`; pan `0xa1c` / `0xa1d` / `0xa1e`.
+  Preview cam-index cycle (front/rear/both) goes a different path
+  (`carimpl_GeneralFunc_SetPreviewCamIdx` → `carimpl_ExecCmdHandler` text cmd) —
+  map those codes by testing on device.
+  Reverse state is readable (`Carimpl_isCarBack` → a byte global).
+
+The fifo (`rec`/`rtsp`/image params) is still the trivial shell path; the SysV
+queue above drives view switching and the rest.
 
 ## Settings
 
