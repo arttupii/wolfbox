@@ -35,7 +35,8 @@ SERVE_DIR="$(mktemp -d)"
 cp "$LOCAL" "$SERVE_DIR/euiapp"
 ( cd "$SERVE_DIR" && exec python3 -m http.server "$HTTP_PORT" --bind "$MACIP" ) >/dev/null 2>&1 &
 HTTP_PID=$!
-trap 'kill "$HTTP_PID" 2>/dev/null || true; rm -rf "$SERVE_DIR"' EXIT
+disown "$HTTP_PID" 2>/dev/null || true   # keep the shell from printing "Terminated: 15"
+trap 'kill "$HTTP_PID" 2>/dev/null || true; wait "$HTTP_PID" 2>/dev/null || true; rm -rf "$SERVE_DIR"' EXIT
 sleep 1
 
 echo ">> Mac: $MACIP:$HTTP_PORT   Laite: $DEV"
