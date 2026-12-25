@@ -18,12 +18,32 @@ libraries underneath. The win that makes this tractable: the UI layer is a plain
 
 See `../docs/ownui-interfaces.md` for the interface map.
 
+## Dependencies (cross-compiler)
+
+Install ONE ARM Linux toolchain.
+
+macOS (Homebrew):
+
+```sh
+# A) static musl — most robust (recommended), no glibc-version worries (builds from source):
+brew install FiloSottile/musl-cross/musl-cross --with-arm-hf      # -> arm-linux-musleabihf-gcc
+
+# B) glibc, prebuilt bottle — fastest to install:
+brew tap messense/macos-cross-toolchains
+brew install arm-unknown-linux-gnueabihf                          # -> arm-unknown-linux-gnueabihf-gcc
+```
+
+Linux (Debian/Ubuntu): `sudo apt install gcc-arm-linux-gnueabihf`
+
 ## Build & run
 
 ```sh
-make CROSS=arm-linux-gnueabihf-       # -> ./euiapp (static armhf)
+./build.sh                            # auto-detects the toolchain -> ./euiapp (static armhf)
 ../tools/UploadAndTry.sh ./euiapp     # kills stock euiapp, runs ours from /tmp
 ```
+
+`./build.sh <prefix->` forces a toolchain; `make` is also available with the same
+flags (`make CROSS=arm-linux-musleabihf-`).
 
 M1 success = you see our red banner + crosshair + two green guide lines on the
 mirror, composited over the live camera image. Reboot to return to stock.
