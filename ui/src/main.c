@@ -18,9 +18,9 @@ static void dot(fb_t *fb, int x, int y, uint32_t c) {
     fb_fill_rect(fb, x - 7, y - 7, 14, 14, c);
 }
 
-/* view-switch codes to probe, one per tap */
+/* view-selection codes to probe (front/rear/both), one per tap */
 static const int probe[] = {
-    CARDV_REAR_FULL, CARDV_REAR_POS2, CARDV_PAN_A, CARDV_PAN_B, CARDV_PAN_C
+    CARDV_VIEW_1, CARDV_VIEW_2, CARDV_VIEW_3, CARDV_VIEW_1F, CARDV_VIEW_22, CARDV_REAR_FULL
 };
 #define NPROBE ((int)(sizeof(probe)/sizeof(probe[0])))
 

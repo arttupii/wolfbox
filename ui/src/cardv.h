@@ -13,6 +13,13 @@ int cardv_send(int code, const void *data, int len); /* send a command code; 0 o
 #define CARDV_REC_OFF    0x0302
 #define CARDV_CAPTURE    0x0401
 #define CARDV_LOCK       0x0601
+/* view selection (from app_pip_tpmoveX / onClick) — front/rear/both, TBD */
+#define CARDV_VIEW_1     0x0a01
+#define CARDV_VIEW_2     0x0a02
+#define CARDV_VIEW_3     0x0a03
+#define CARDV_VIEW_1F    0x0a1f
+#define CARDV_VIEW_22    0x0a22
+/* rear-view variants */
 #define CARDV_REAR_FULL  0x0a04
 #define CARDV_REAR_POS2  0x0a21
 #define CARDV_PAN_A      0x0a1c
