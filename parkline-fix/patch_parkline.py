@@ -248,14 +248,22 @@ def locate(img):
     die(f"couldn't delimit the carback branch (point stores found={len(stores)})")
 
 
-def build_cave(va, origin_va, base_reg, offs, store_bytes, sign, shift, join_va):
+def build_cave(va, origin_va, base_reg, offs, store_bytes, sign, shift, join_va,
+               const=None):
     """Assemble the cave (bytes) at vaddr `va`. Uses r0/r1/r2 as scratch and the
-    detected base reg (r4) for `this`; loads origin_va from a trailing literal."""
+    detected base reg (r4) for `this`. The Y offset is either the live
+    screenOriginY_Rcw (const=None) or a fixed debug constant `const`."""
     sub = th_sub_reg if sign == "-" else th_add_reg
     c = bytearray()
     c += store_bytes                      # redo the overwritten str r3,[r4,#last]
-    ldr0_off = len(c); c += b"\x00\x00"   # ldr r0,[pc,#?]  (backpatched)
-    c += th_ldr_imm(1, 0, 0)              # ldr r1,[r0]  -> r1 = screenOriginY_Rcw
+    ldr_off = len(c); c += b"\x00\x00"    # ldr rX,[pc,#?]  (backpatched)
+    if const is None:
+        c += th_ldr_imm(1, 0, 0)          # ldr r1,[r0] -> r1 = *screenOriginY_Rcw
+        ldr_reg = 0                        # the pc-load targets r0 (the address)
+        litval = origin_va
+    else:
+        ldr_reg = 1                        # the pc-load targets r1 (the value)
+        litval = const & 0xFFFFFFFF
     if shift:
         c += th_asr_imm(1, 1, shift)
     for o in offs:
@@ -266,10 +274,10 @@ def build_cave(va, origin_va, base_reg, offs, store_bytes, sign, shift, join_va)
     bw_off = len(c); c += b"\x00\x00\x00\x00"   # b.w join  (backpatched)
     while len(c) % 4:
         c += b"\x00"
-    lit_off = len(c); c += struct.pack("<I", origin_va)   # literal pool
+    lit_off = len(c); c += struct.pack("<I", litval)   # literal pool
 
-    pc = (va + ldr0_off + 4) & ~3
-    c[ldr0_off:ldr0_off + 2] = th_ldr_lit(0, (va + lit_off - pc) // 4)
+    pc = (va + ldr_off + 4) & ~3
+    c[ldr_off:ldr_off + 2] = th_ldr_lit(ldr_reg, (va + lit_off - pc) // 4)
     c[bw_off:bw_off + 4] = th_b_w(va + bw_off, join_va)
     return bytes(c)
 
@@ -280,6 +288,9 @@ def main():
     ap.add_argument("-o", "--out", default="euiapp.patched")
     ap.add_argument("--sign", choices=["+", "-"], default="-")
     ap.add_argument("--shift", type=int, default=0)
+    ap.add_argument("--const", type=int, default=None,
+                    help="DEBUG: subtract a fixed constant instead of the live "
+                         "screenOriginY_Rcw, to check the branch is drawn")
     a = ap.parse_args()
 
     workdir = tempfile.mkdtemp(prefix="parkline-")
@@ -321,7 +332,8 @@ def run_patch(img, buf, a):
     CAVE_VA = (top + 0x10000) & ~0xfff
     CAVE_VA = (CAVE_VA + 0xfff) & ~0xfff
 
-    cave = build_cave(CAVE_VA, origin_va, base_reg, offs, store_bytes, a.sign, a.shift, join_va)
+    cave = build_cave(CAVE_VA, origin_va, base_reg, offs, store_bytes, a.sign,
+                      a.shift, join_va, a.const)
     while len(buf) % 0x1000:
         buf.append(0)
     cave_foff = len(buf)
