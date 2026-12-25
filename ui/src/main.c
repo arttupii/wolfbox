@@ -20,6 +20,7 @@ static void dot(fb_t *fb, int x, int y, uint32_t c) {
 int main(void) {
     signal(SIGINT, on_sig);
     signal(SIGTERM, on_sig);
+    signal(SIGHUP, on_sig);   /* telnet session closed (Ctrl-C in RunAndWatch) */
 
     fb_t fb;
     if (fb_open(&fb, "/dev/fb0") != 0) return 1;
