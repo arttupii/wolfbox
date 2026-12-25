@@ -14,7 +14,7 @@
 #   - The first join may pop a macOS permission/keychain dialog — approve it.
 #
 set -euo pipefail
-: "${DASHCAM_SSID:?set DASHCAM_SSID=... (the dashcam's Wi-Fi name)}"
+: "${DASHCAM_SSID:?set DASHCAM_SSID=... (the dashcam Wi-Fi name)}"
 DEV_IP="${DEV_IP:-192.168.1.1}"
 
 # locate the Wi-Fi interface (e.g. en0)
