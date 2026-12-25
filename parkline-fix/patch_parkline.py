@@ -28,8 +28,22 @@ import sys, struct, argparse, hashlib, re, subprocess, tempfile, os, shutil
 import importlib.util
 
 
+def _pip_install(pkgs):
+    if os.environ.get("PARKLINE_NO_INSTALL"):
+        sys.exit("ERROR: missing %s (PARKLINE_NO_INSTALL set). pip install %s"
+                 % (pkgs, " ".join(pkgs)))
+    for flags in ([], ["--user"], ["--break-system-packages"]):
+        try:
+            subprocess.check_call([sys.executable, "-m", "pip", "install", *flags, *pkgs])
+            importlib.invalidate_caches()
+            return True
+        except subprocess.CalledProcessError:
+            continue
+    return False
+
+
 def _ensure_deps():
-    """Auto-install missing Python deps (keystone/capstone/pyelftools/ubi_reader)."""
+    """Auto-install missing Python deps and work around keystone's distutils use."""
     need = {  # import-name -> pip-name
         "keystone": "keystone-engine",
         "capstone": "capstone",
@@ -37,20 +51,25 @@ def _ensure_deps():
         "ubireader": "ubi_reader",
     }
     missing = [pip for mod, pip in need.items() if importlib.util.find_spec(mod) is None]
-    if not missing:
-        return
-    if os.environ.get("PARKLINE_NO_INSTALL"):
-        sys.exit("ERROR: missing deps %s (PARKLINE_NO_INSTALL set). "
-                 "pip install %s" % (missing, " ".join(missing)))
-    print("installing missing deps: %s" % " ".join(missing))
-    for flags in ([], ["--user"], ["--break-system-packages"]):
-        try:
-            subprocess.check_call([sys.executable, "-m", "pip", "install", *flags, *missing])
-            return
-        except subprocess.CalledProcessError:
-            continue
-    sys.exit("ERROR: could not auto-install %s — install them manually:\n"
-             "  pip install %s" % (missing, " ".join(missing)))
+    if missing:
+        print("installing missing deps: %s" % " ".join(missing))
+        if not _pip_install(missing):
+            sys.exit("ERROR: could not auto-install %s — pip install %s"
+                     % (missing, " ".join(missing)))
+
+    # keystone-engine imports distutils, which Python 3.12+ removed. setuptools
+    # (<81) ships a distutils-precedence.pth that re-provides it, but the .pth only
+    # runs at interpreter start — so install it, then re-exec once in a fresh
+    # interpreter where the shim is active.
+    if importlib.util.find_spec("distutils") is None:
+        if os.environ.get("PARKLINE_REEXEC") != "1":
+            print("providing distutils for keystone (setuptools<81)")
+            _pip_install(["setuptools<81"])
+            os.environ["PARKLINE_REEXEC"] = "1"
+            os.execv(sys.executable, [sys.executable, *sys.argv])  # restart once
+        sys.exit("ERROR: keystone needs distutils (removed in Python 3.12+).\n"
+                 "  Fix: pip install 'setuptools<81'  (or run this with Python 3.11),\n"
+                 "  or set SETUPTOOLS_USE_DISTUTILS=local.")
 
 
 _ensure_deps()
