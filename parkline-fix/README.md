@@ -45,15 +45,13 @@ the .bin and the fix is re-derived). So updating firmware is fine — just re-ru
 on the new .bin.
 
 ## Quick test / calibrate (try.sh)
+No Wi-Fi switching — connect your Mac to the dash cam's AP yourself first, then:
 ```sh
-# first run (give your home Wi-Fi password once):
-HOME_PASS="mypass" parkline-fix/try.sh SigmastarUpgradeSD_SSC8838G.bin
-# then, if needed:
-HOME_PASS="mypass" parkline-fix/try.sh fw.bin + 0     # flip direction
-HOME_PASS="mypass" parkline-fix/try.sh fw.bin - 1     # smaller motion
+parkline-fix/try.sh SigmastarUpgradeSD_SSC8838G.bin
+parkline-fix/try.sh fw.bin + 0     # flip direction
+parkline-fix/try.sh fw.bin - 1     # smaller motion
 ```
-Args: `<firmware.bin> [sign +|-] [shift N]`. SSIDs default to the WOLFBOX AP and
-`MiniMe`; override via `DASHCAM_SSID`/`HOME_SSID`/`DASHCAM_PASS` env.
+Args: `<firmware.bin> [sign +|-] [shift N]`.
 
 ## Calibration
 The offset source is correct; only sign and scale may need tuning on device:
