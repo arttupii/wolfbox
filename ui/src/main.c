@@ -29,11 +29,12 @@ static btn_t btns[NBTN] = {
     { 400, 1300, 75, 600, CARDV_VIEW_3, CLR_RED,   "rear-zoom" }, /* 0xa03 */
 };
 
-/* vertical-pan tuning (tune on device) */
-#define PAN_PX_PER_UNIT 4     /* finger px (fb_x) per +1 unit            */
-#define PAN_MIN         0
-#define PAN_MAX         120
-#define PAN_START       30
+/* vertical-pan tuning (discrete steps; mapping found on device) */
+#define PAN_PX_PER_STEP 22    /* finger travel (fb_x) per ±1 step        */
+#define PAN_MIN         -6
+#define PAN_MAX         48
+#define PAN_START       0     /* start at 0 so both directions are reachable */
+#define PAN_DIR         (+1)  /* flip to -1 if drag direction feels wrong */
 
 static void draw_btn(fb_t *fb, const btn_t *b, int active) {
     fb_fill_rect(fb, b->x, b->y, b->w, b->h, b->col);
@@ -102,12 +103,14 @@ int main(void) {
                     }
                 } else if (dragging) {                         /* pan drag move */
                     acc += (fx - last_fx); last_fx = fx;
-                    int step = acc / PAN_PX_PER_UNIT;
-                    if (step) {
-                        acc -= step * PAN_PX_PER_UNIT;
-                        vy += step;
-                        if (vy < PAN_MIN) vy = PAN_MIN;
-                        if (vy > PAN_MAX) vy = PAN_MAX;
+                    while (acc >= PAN_PX_PER_STEP || acc <= -PAN_PX_PER_STEP) {
+                        int dir = acc > 0 ? 1 : -1;
+                        acc -= dir * PAN_PX_PER_STEP;
+                        int nv = vy + dir * PAN_DIR;
+                        if (nv < PAN_MIN) nv = PAN_MIN;
+                        if (nv > PAN_MAX) nv = PAN_MAX;
+                        if (nv == vy) continue;                /* clamped: stop */
+                        vy = nv;
                         char buf[16];
                         int n = snprintf(buf, sizeof buf, "%d", vy);
                         cardv_send(CARDV_PAN_Y, buf, n);
