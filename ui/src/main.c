@@ -49,7 +49,6 @@ static const int t_icon[NT] = { IC_RECORD, IC_VIEW, IC_SNAP, IC_LOCK, IC_MIC, IC
 
 #define PAN_DEADZONE 5
 #define PAN_DIR      (-1)
-#define PAN_STEP     22      /* px per discrete %3 step */
 #define REV_DEBOUNCE 3
 
 static int SW, SH, TB_TOP, CELLW;
@@ -98,13 +97,13 @@ int main(void) {
     int gfd = gpio_open_input(GPIO_CARBACK);
 
     int view = 0, rec_on = 0, mic_on = 1, pressed = -1;
-    int reversing = 0, rev_cnt = 0, pos = 0;
+    int reversing = 0, rev_cnt = 0;
     cardv_send(views[view].code, NULL, 0);
     draw_ui(&c, view, rec_on, mic_on, pressed, reversing);
     fprintf(stderr, "own-ui: toolbar ready (%dx%d screen).\n", SW, SH);
 
     touch_t t = { -1, -1, 0 };
-    int prev_down = 0, dragging = 0, last_fx = 0, acc = 0;
+    int prev_down = 0, dragging = 0, last_fx = 0;
 
     while (g_run) {
         bl_keepalive();
@@ -135,7 +134,7 @@ int main(void) {
                             cardv_send(rec_on ? CARDV_REC_ON : CARDV_REC_OFF, NULL, 0);
                             fprintf(stderr, ">> REC %s\n", rec_on ? "ON" : "OFF"); break;
                         case T_VIEW:
-                            view = (view + 1) % NVIEW; pos = 0;
+                            view = (view + 1) % NVIEW;
                             cardv_send(views[view].code, NULL, 0);
                             fprintf(stderr, ">> view: %s (%#x)\n", views[view].name, views[view].code); break;
                         case T_SNAP:
@@ -154,7 +153,7 @@ int main(void) {
                         }
                         draw_ui(&c, view, rec_on, mic_on, pressed, reversing);
                     } else {                               /* video area -> pan */
-                        dragging = 1; last_fx = fx; acc = 0;
+                        dragging = 1; last_fx = fx;
                     }
                 } else if (dragging) {                     /* pan move */
                     int cont = views[view].cont || reversing;
@@ -167,21 +166,10 @@ int main(void) {
                             cardv_send(CARDV_PAN_Y, buf, n);
                             fprintf(stderr, ">> pan dy=%d (0xa1e) view=%s\n", d, views[view].name);
                         }
-                    } else {                               /* discrete %3: 0xa1c/0xa1d */
-                        acc += fx - last_fx; last_fx = fx;
-                        while (acc >= PAN_STEP || acc <= -PAN_STEP) {
-                            int dir = acc > 0 ? 1 : -1;
-                            acc -= dir * PAN_STEP;
-                            pos += dir * PAN_DIR;
-                            int m = ((pos % 3) + 3) % 3;
-                            int code = m == 1 ? CARDV_PAN_A : m == 2 ? CARDV_PAN_B : 0;
-                            if (code) {
-                                cardv_send(code, NULL, 0);
-                                fprintf(stderr, ">> front/preset pos=%d -> %#x view=%s\n",
-                                        pos, code, views[view].name);
-                            }
-                        }
                     }
+                    /* front / both / rear-full: no live pan. The %3 codes
+                     * (0xa1c/0xa1d) destabilised cardv (stuck on front), so
+                     * front vertical will go through the Foffset menu route. */
                 }
                 prev_down = 1;
             } else { prev_down = 0; dragging = 0; }
