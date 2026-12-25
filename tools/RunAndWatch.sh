@@ -8,7 +8,6 @@
 #   DASHCAM_SSID=... HOME_SSID="MiniMe" ../tools/wifi-run.sh ../tools/RunAndWatch.sh ./euiapp
 #
 set -euo pipefail
-cd "$(dirname "$0")"
 
 DEV="${DEV:-192.168.1.1}"
 LOCAL="${1:-./euiapp}"
@@ -17,7 +16,11 @@ TMP="/tmp/euiapp"
 HTTP_PORT="${HTTP_PORT:-8099}"
 TELNET_PORT="${TELNET_PORT:-23}"
 
-[ -f "$LOCAL" ] || { echo "ERROR: binary not found: $LOCAL"; exit 1; }
+# resolve the binary relative to the current dir (try common spots)
+if [ ! -f "$LOCAL" ]; then
+  for c in ./euiapp ui/euiapp ../ui/euiapp; do [ -f "$c" ] && { LOCAL="$c"; break; }; done
+fi
+[ -f "$LOCAL" ] || { echo "ERROR: binary not found: $LOCAL (build it with ui/build.sh first)"; exit 1; }
 
 IFACE="$(route -n get "$DEV" 2>/dev/null | awk '/interface:/{print $2}')"
 MACIP="${MACIP:-$(ipconfig getifaddr "$IFACE" 2>/dev/null || true)}"
