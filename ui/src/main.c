@@ -17,6 +17,7 @@
 #include "bl.h"
 #include "input.h"
 #include "cardv.h"
+#include "gpio.h"
 #include <stdio.h>
 #include <string.h>
 #include <signal.h>
@@ -95,6 +96,7 @@ int main(void) {
     bl_init();
     int tfd = touch_open(NULL);
     cardv_open();
+    int gfd = gpio_open_input(GPIO_CARBACK);   /* reverse-light line, active-low */
 
     int active_view = B_FRONT;
     draw_all(&fb, active_view);
@@ -102,9 +104,26 @@ int main(void) {
 
     touch_t t = { -1, -1, 0 };
     int prev_down = 0, dragging = 0, last_fx = 0;
+    int rev_prev = 1, saved_view = B_FRONT;    /* auto-reverse edge state */
 
     while (g_run) {
         bl_keepalive();
+
+        /* auto reverse: GPIO47 low = reversing. cardv already switches the
+         * camera; we just mirror the state so pan works and the UI reflects it. */
+        int rev = gpio_read(gfd);
+        if (rev == 0 && rev_prev != 0) {               /* engaged */
+            saved_view = active_view;
+            active_view = B_REVERSE;
+            draw_all(&fb, active_view);
+            fprintf(stderr, ">> reverse ENGAGED (gpio%d low)\n", GPIO_CARBACK);
+        } else if (rev == 1 && rev_prev == 0) {        /* released */
+            active_view = saved_view;
+            draw_all(&fb, active_view);
+            fprintf(stderr, ">> reverse released\n");
+        }
+        if (rev >= 0) rev_prev = rev;
+
         if (tfd >= 0 && touch_poll(tfd, &t)) {
             if (t.down && t.x >= 0 && t.y >= 0) {
                 int fx, fy; touch_to_fb(&t, fb.w, fb.h, &fx, &fy);
@@ -150,7 +169,7 @@ int main(void) {
     }
 
     fb_clear(&fb, CLR_TRANSPARENT); fb_flush(&fb);
-    touch_close(tfd); fb_close(&fb);
+    gpio_close(gfd); touch_close(tfd); fb_close(&fb);
     fprintf(stderr, "own-ui exit.\n");
     return 0;
 }
