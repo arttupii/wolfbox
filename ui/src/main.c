@@ -51,10 +51,11 @@ typedef struct {
 enum { B_FRONT, B_BOTH, B_RFULL, B_RZOOM, B_REC, B_PHOTO, B_LOCK, NBTN };
 
 static btn_t btns[NBTN] = {
-    /* view row (fb_x 400..475) */
-    { 400,   20, 75, 440, CARDV_VIEW_2,  0, CLR_BLUE,   0,       K_VIEW,   0, 0, "front"     },
-    { 400,  490, 75, 440, CARDV_VIEW_1,  0, CLR_GREEN,  0,       K_VIEW,   0, 0, "both"      },
-    { 400,  960, 75, 440, CARDV_VIEW_1F, 0, CLR_PURPLE, 0,       K_VIEW,   0, 0, "rear-full" },
+    /* view row (fb_x 400..475) — zoom=1 everywhere for now to probe which
+     * views cardv actually pans via 0xa1e (front uses Foffset; may be rear-only) */
+    { 400,   20, 75, 440, CARDV_VIEW_2,  0, CLR_BLUE,   0,       K_VIEW,   1, 0, "front"     },
+    { 400,  490, 75, 440, CARDV_VIEW_1,  0, CLR_GREEN,  0,       K_VIEW,   1, 0, "both"      },
+    { 400,  960, 75, 440, CARDV_VIEW_1F, 0, CLR_PURPLE, 0,       K_VIEW,   1, 0, "rear-full" },
     { 400, 1430, 75, 440, CARDV_VIEW_3,  0, CLR_RED,    0,       K_VIEW,   1, 0, "rear-zoom" },
     /* action row (fb_x 305..380) */
     { 305,   20, 75, 600, CARDV_REC_ON, CARDV_REC_OFF, CLR_GREY, CLR_RED, K_TOGGLE, 0, 0, "REC"   },
@@ -167,7 +168,8 @@ int main(void) {
                         char buf[16];
                         int n = snprintf(buf, sizeof buf, "%d", d);
                         cardv_send(CARDV_PAN_Y, buf, n);
-                        fprintf(stderr, ">> pan dy=%d (0xa1e)\n", d);
+                        fprintf(stderr, ">> pan dy=%d (0xa1e) view=%s rev=%d\n",
+                                d, btns[active_view].name, reversing);
                     }
                 }
                 prev_down = 1;
