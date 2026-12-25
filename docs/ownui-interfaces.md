@@ -6,15 +6,28 @@ on-device verification.
 
 ## Display — Linux framebuffer (the big win)
 
-- `/dev/fb0`, hardware-composited UI layer. From `fbdev.ini`:
-  `FB_WIDTH=480 FB_HEIGHT=1920`, `FB_HWWIN_FORMAT=5` → **ARGB1555**, `HWLAYER_ID=1`,
-  z-order table present. 2 bytes/px, ~1.8 MB.
-- Draw by mmap: alpha bit (0x8000) = opaque, else transparent (video shows through).
-- Query real geometry/stride at runtime via `FBIOGET_VSCREENINFO/FSCREENINFO`
-  (don't hardcode) — see `ui/src/fb.c`.
-- Stock UI confirms this path: opens `/dev/fb0`, mmaps it (`frameBuffer`,
-  "cannot open framebuffer device"), uses `MI_GFX_QuickFill` only for accelerated
-  fills (optional for us).
+- `/dev/fb0`, hardware-composited UI layer. **Confirmed on device** (fbdev.ini's
+  ARGB1555 claim is wrong): **480×1920, 32 bpp ARGB8888** (R@16 G@8 B@0 A@24),
+  stride 1920 B. Alpha 0 = transparent (video shows through), 0xFF = opaque.
+- **Double-buffered** → you must `FBIOPAN_DISPLAY` (pan to yoffset 0) to present,
+  otherwise writes land in the hidden buffer and nothing shows. See `ui/src/fb.c`
+  (`fb_flush`). Map the whole virtual area (`yres_virtual`).
+- **Rotated**: the fb is 480×1920 (portrait) but the mirror is physically
+  landscape → our coords appear rotated 90°. Add a rotation in the fb layer for M4.
+- Query geometry/stride/bitfields at runtime (`FBIOGET_VSCREENINFO/FSCREENINFO`),
+  don't hardcode.
+- Stock UI confirms this path: opens `/dev/fb0`, mmaps it; `MI_GFX_QuickFill` is
+  only an accelerated-fill helper (optional for us).
+
+## Backlight — PWM (keep the screen on)
+
+- Panel backlight is a PWM: `/sys/class/pwm/pwmchip0/pwm3/` — `enable` (0/1),
+  `period` (50000 ns), `duty_cycle` (e.g. 35000 = 70%). **`echo 1 > enable` wakes
+  the screen**; brightness is `duty_cycle`.
+- cardv runs an idle timer (`LcdSaveTime` / `LCDPowerSaveDetection` → `Lcd_BL_Off`)
+  and sets `enable=0`; stock euiapp reset it on activity. Our UI re-asserts
+  `enable=1` (`ui/src/bl.c`, ~2 Hz) — one re-assert is enough, no flicker. cardv
+  also exposes `lcdbri <0-100>` / `bri <0-100>` and `Lcd_BL_ForceOn`.
 
 ## Video layers (cardv-owned)
 
