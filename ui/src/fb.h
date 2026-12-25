@@ -38,5 +38,8 @@ void fb_put(fb_t *fb, int x, int y, uint32_t argb);
 void fb_fill_rect(fb_t *fb, int x, int y, int w, int h, uint32_t argb);
 void fb_hline(fb_t *fb, int x0, int x1, int y, int thick, uint32_t argb);
 void fb_line(fb_t *fb, int x0, int y0, int x1, int y1, int thick, uint32_t argb);
+void fb_disc(fb_t *fb, int cx, int cy, int r, uint32_t argb);
+void fb_ring(fb_t *fb, int cx, int cy, int r, int thick, uint32_t argb);
+void fb_fill_tri(fb_t *fb, int x0, int y0, int x1, int y1, int x2, int y2, uint32_t argb);
 
 #endif

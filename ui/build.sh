@@ -57,7 +57,7 @@ CC="${CROSS_PREFIX}gcc"
 echo ">> toolchain: $CC"
 
 CFLAGS="-O2 -Wall -Wextra -marm -march=armv7-a -mfpu=neon -mfloat-abi=hard"
-LDFLAGS="-static"
+LDFLAGS="-static -lm"
 
 $CC $CFLAGS src/*.c -o euiapp $LDFLAGS
 echo ">> built ./euiapp"

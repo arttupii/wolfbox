@@ -14,7 +14,7 @@ CROSS ?= arm-linux-gnueabihf-
 CC     = $(CROSS)gcc
 
 CFLAGS  = -O2 -Wall -Wextra -marm -march=armv7-a -mfpu=neon -mfloat-abi=hard
-LDFLAGS = -static
+LDFLAGS = -static -lm
 
 SRC = $(wildcard src/*.c)
 OUT = euiapp

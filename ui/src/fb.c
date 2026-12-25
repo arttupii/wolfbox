@@ -1,6 +1,7 @@
 #include "fb.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 #include <string.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -109,5 +110,43 @@ void fb_line(fb_t *fb, int x0, int y0, int x1, int y1, int thick, uint32_t argb)
         e2 = 2 * err;
         if (e2 >= dy) { err += dy; x0 += sx; }
         if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+}
+
+void fb_disc(fb_t *fb, int cx, int cy, int r, uint32_t argb) {
+    for (int dy = -r; dy <= r; dy++) {
+        int span = (int)(sqrt((double)(r * r - dy * dy)) + 0.5);
+        fb_fill_rect(fb, cx - span, cy + dy, 2 * span + 1, 1, argb);
+    }
+}
+
+void fb_ring(fb_t *fb, int cx, int cy, int r, int thick, uint32_t argb) {
+    int ro = r, ri = r - thick;
+    if (ri < 0) ri = 0;
+    for (int dy = -ro; dy <= ro; dy++)
+        for (int dx = -ro; dx <= ro; dx++) {
+            int d2 = dx * dx + dy * dy;
+            if (d2 <= ro * ro && d2 >= ri * ri)
+                fb_put(fb, cx + dx, cy + dy, argb);
+        }
+}
+
+/* filled triangle via scanline */
+void fb_fill_tri(fb_t *fb, int x0, int y0, int x1, int y1, int x2, int y2, uint32_t argb) {
+    int ymin = y0 < y1 ? (y0 < y2 ? y0 : y2) : (y1 < y2 ? y1 : y2);
+    int ymax = y0 > y1 ? (y0 > y2 ? y0 : y2) : (y1 > y2 ? y1 : y2);
+    for (int y = ymin; y <= ymax; y++) {
+        int xs[2], n = 0;
+        int ex[3][4] = { {x0,y0,x1,y1}, {x1,y1,x2,y2}, {x2,y2,x0,y0} };
+        for (int e = 0; e < 3 && n < 2; e++) {
+            int ax = ex[e][0], ay = ex[e][1], bx = ex[e][2], by = ex[e][3];
+            if ((ay <= y && by > y) || (by <= y && ay > y))
+                xs[n++] = ax + (int)((long)(y - ay) * (bx - ax) / (by - ay));
+        }
+        if (n == 2) {
+            int a = xs[0] < xs[1] ? xs[0] : xs[1];
+            int b = xs[0] < xs[1] ? xs[1] : xs[0];
+            fb_fill_rect(fb, a, y, b - a + 1, 1, argb);
+        }
     }
 }
