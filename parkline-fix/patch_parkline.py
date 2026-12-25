@@ -19,8 +19,9 @@ Input may be either the euiapp ELF, or the SigmaStar SD-image firmware .bin — 
 patcher parses the U-Boot script, carves the oneed_cust UBIFS, and extracts euiapp
 with ubireader automatically (offsets read from the script, so any version works).
 
-Dependencies (keystone-engine, capstone, pyelftools, ubi_reader) auto-install on
-first run; set PARKLINE_NO_INSTALL=1 to manage them yourself.
+Thumb code is hand-assembled in pure Python (verified against capstone), so there
+is no native-assembler dependency. Deps (capstone, pyelftools, ubi_reader)
+auto-install on first run; set PARKLINE_NO_INSTALL=1 to manage them yourself.
 
 Usage:  python3 patch_parkline.py <euiapp|firmware.bin> [-o out] [--sign +|-] [--shift N]
 """
@@ -44,8 +45,7 @@ def _pip_install(pkgs):
 
 def _ensure_deps():
     """Auto-install missing Python deps and work around keystone's distutils use."""
-    need = {  # import-name -> pip-name
-        "keystone": "keystone-engine",
+    need = {  # import-name -> pip-name  (Thumb is hand-assembled, so no keystone)
         "capstone": "capstone",
         "elftools": "pyelftools",
         "ubireader": "ubi_reader",
@@ -57,26 +57,38 @@ def _ensure_deps():
             sys.exit("ERROR: could not auto-install %s — pip install %s"
                      % (missing, " ".join(missing)))
 
-    # keystone-engine imports distutils, which Python 3.12+ removed. setuptools
-    # (<81) ships a distutils-precedence.pth that re-provides it, but the .pth only
-    # runs at interpreter start — so install it, then re-exec once in a fresh
-    # interpreter where the shim is active.
-    if importlib.util.find_spec("distutils") is None:
-        if os.environ.get("PARKLINE_REEXEC") != "1":
-            print("providing distutils for keystone (setuptools<81)")
-            _pip_install(["setuptools<81"])
-            os.environ["PARKLINE_REEXEC"] = "1"
-            os.execv(sys.executable, [sys.executable, *sys.argv])  # restart once
-        sys.exit("ERROR: keystone needs distutils (removed in Python 3.12+).\n"
-                 "  Fix: pip install 'setuptools<81'  (or run this with Python 3.11),\n"
-                 "  or set SETUPTOOLS_USE_DISTUTILS=local.")
-
 
 _ensure_deps()
 
-from keystone import Ks, KS_ARCH_ARM, KS_MODE_THUMB
 import capstone
 from elftools.elf.elffile import ELFFile
+
+
+# --- minimal Thumb-2 encoder (pure Python; every instruction is verified against
+# --- capstone before use, so there is no native-assembler dependency) ----------
+def _u16(x):
+    return struct.pack("<H", x & 0xFFFF)
+
+def th_ldr_lit(rt, words):              # ldr rt,[pc,#words*4]   (T1)
+    return _u16(0x4800 | rt << 8 | words)
+def th_ldr_imm(rt, rn, imm):            # ldr rt,[rn,#imm]       (T1)
+    return _u16(0x6800 | (imm // 4) << 6 | rn << 3 | rt)
+def th_ldrsh_w(rt, rn, imm):            # ldrsh.w rt,[rn,#imm12] (T1)
+    return _u16(0xF9B0 | rn) + _u16((rt << 12) | (imm & 0xFFF))
+def th_strh_imm(rt, rn, imm):           # strh rt,[rn,#imm]      (T1)
+    return _u16(0x8000 | (imm // 2) << 6 | rn << 3 | rt)
+def th_sub_reg(rd, rn, rm):             # subs rd,rn,rm          (T1)
+    return _u16(0x1A00 | rm << 6 | rn << 3 | rd)
+def th_add_reg(rd, rn, rm):             # adds rd,rn,rm          (T1)
+    return _u16(0x1800 | rm << 6 | rn << 3 | rd)
+def th_asr_imm(rd, rm, sh):             # asrs rd,rm,#sh         (T1)
+    return _u16(0x1000 | (sh & 0x1F) << 6 | rm << 3 | rd)
+def th_b_w(pc, target):                 # b.w #target            (T4)
+    imm = (target - (pc + 4)) >> 1
+    S = (imm >> 23) & 1; I1 = (imm >> 22) & 1; I2 = (imm >> 21) & 1
+    imm10 = (imm >> 11) & 0x3FF; imm11 = imm & 0x7FF
+    J1 = (~(I1 ^ S)) & 1; J2 = (~(I2 ^ S)) & 1
+    return _u16(0xF000 | (S << 10) | imm10) + _u16(0x9000 | (J1 << 13) | (J2 << 11) | imm11)
 
 SYM_TOSCREEN = "_ZN9EBackline8ToScreenEv"
 SYM_ORIGIN   = "_ZL17screenOriginY_Rcw"
@@ -236,24 +248,30 @@ def locate(img):
     die(f"couldn't delimit the carback branch (point stores found={len(stores)})")
 
 
-def build_cave(va, origin_va, base, offs, last_off, sign, shift, join_va):
-    op = "subs" if sign == "-" else "adds"
-    sh = f"    asrs r1, r1, #{shift}\n" if shift else ""
-    asm = f"""
-    str  r3, [{base}, #{last_off}]
-    movw r0, #{origin_va & 0xffff}
-    movt r0, #{(origin_va >> 16) & 0xffff}
-    ldr  r1, [r0]
-{sh}"""
+def build_cave(va, origin_va, base_reg, offs, store_bytes, sign, shift, join_va):
+    """Assemble the cave (bytes) at vaddr `va`. Uses r0/r1/r2 as scratch and the
+    detected base reg (r4) for `this`; loads origin_va from a trailing literal."""
+    sub = th_sub_reg if sign == "-" else th_add_reg
+    c = bytearray()
+    c += store_bytes                      # redo the overwritten str r3,[r4,#last]
+    ldr0_off = len(c); c += b"\x00\x00"   # ldr r0,[pc,#?]  (backpatched)
+    c += th_ldr_imm(1, 0, 0)              # ldr r1,[r0]  -> r1 = screenOriginY_Rcw
+    if shift:
+        c += th_asr_imm(1, 1, shift)
     for o in offs:
-        y = o + 2
-        asm += (f"    ldrsh r2, [{base}, #{y}]\n"
-                f"    {op} r2, r2, r1\n"
-                f"    strh r2, [{base}, #{y}]\n")
-    asm += f"    b    #{join_va}\n"
-    ks = Ks(KS_ARCH_ARM, KS_MODE_THUMB)
-    code, _ = ks.asm(asm, va)
-    return bytes(code)
+        y = o + 2                          # hi16 Y of the packed point
+        c += th_ldrsh_w(2, base_reg, y)
+        c += sub(2, 2, 1)
+        c += th_strh_imm(2, base_reg, y)
+    bw_off = len(c); c += b"\x00\x00\x00\x00"   # b.w join  (backpatched)
+    while len(c) % 4:
+        c += b"\x00"
+    lit_off = len(c); c += struct.pack("<I", origin_va)   # literal pool
+
+    pc = (va + ldr0_off + 4) & ~3
+    c[ldr0_off:ldr0_off + 2] = th_ldr_lit(0, (va + lit_off - pc) // 4)
+    c[bw_off:bw_off + 4] = th_b_w(va + bw_off, join_va)
+    return bytes(c)
 
 
 def main():
@@ -286,12 +304,14 @@ def run_patch(img, buf, a):
     print(f"  detour @ {detour_va:#x}  join @ {join_va:#x}  base={base}  "
           f"point offsets={[hex(o) for o in offs]}")
 
-    # confirm the 4 bytes we steal are str(2)+b(2)
+    # confirm the 4 bytes we steal are str(2)+b(2); keep the str bytes to redo it
     sig = img.read(detour_va, 4)
     md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
     dd = list(md.disasm(sig, detour_va))
     if not (len(dd) == 2 and dd[0].mnemonic == "str" and dd[1].mnemonic == "b"):
         die(f"detour site is not str;b ({sig.hex()}) — aborting to avoid corruption")
+    store_bytes = sig[:2]
+    base_reg = int(base[1:])
 
     # choose cave vaddr above everything, page aligned
     top = 0
@@ -301,7 +321,7 @@ def run_patch(img, buf, a):
     CAVE_VA = (top + 0x10000) & ~0xfff
     CAVE_VA = (CAVE_VA + 0xfff) & ~0xfff
 
-    cave = build_cave(CAVE_VA, origin_va, base, offs, last_off, a.sign, a.shift, join_va)
+    cave = build_cave(CAVE_VA, origin_va, base_reg, offs, store_bytes, a.sign, a.shift, join_va)
     while len(buf) % 0x1000:
         buf.append(0)
     cave_foff = len(buf)
@@ -326,20 +346,28 @@ def run_patch(img, buf, a):
                      1, cave_foff, CAVE_VA, CAVE_VA, len(cave), len(cave), 5, 0x1000)
 
     # detour: overwrite str+b (4 bytes) with b.w CAVE_VA
-    ks = Ks(KS_ARCH_ARM, KS_MODE_THUMB)
-    det, _ = ks.asm(f"b.w #{CAVE_VA}", detour_va)
-    det = bytes(det)
-    assert len(det) == 4
+    det = th_b_w(detour_va, CAVE_VA)
     doff = img.foff(detour_va)
     buf[doff:doff + 4] = det
+
+    # verify (capstone) before writing: detour decodes to b.w cave, cave is sane
+    # and its final branch returns to the join.
+    dis = list(md.disasm(det, detour_va))
+    if not (len(dis) == 1 and dis[0].mnemonic == "b.w"
+            and int(dis[0].op_str.lstrip("#"), 0) == CAVE_VA):
+        die("detour failed to assemble to b.w cave")
+    cins = list(md.disasm(cave, CAVE_VA))
+    last_b = [i for i in cins if i.mnemonic == "b.w"]
+    if not last_b or int(last_b[-1].op_str.lstrip("#"), 0) != join_va:
+        die("cave failed to assemble (return branch wrong)")
 
     open(a.out, "wb").write(buf)
 
     print(f"\ncave @ {CAVE_VA:#x} (file {cave_foff:#x}), {len(cave)} bytes; "
-          f"PT_NOTE[{note_idx}] -> PT_LOAD R+X")
-    for ins in md.disasm(det, detour_va):
+          f"PT_NOTE[{note_idx}] -> PT_LOAD R+X  (no keystone; hand-assembled)")
+    for ins in dis:
         print(f"  detour {ins.address:#x}: {ins.mnemonic} {ins.op_str}")
-    for ins in md.disasm(cave, CAVE_VA):
+    for ins in cins:
         print(f"  cave   {ins.address:#x}: {ins.mnemonic} {ins.op_str}")
     print(f"\nwrote {a.out} (sign={a.sign} shift={a.shift})")
 

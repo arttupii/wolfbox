@@ -20,7 +20,7 @@ binary is never modified — output is `euiapp.patched`, run from /tmp (reversib
 
 ## Usage
 Input can be the **firmware .bin directly** (recommended) or an euiapp ELF.
-Dependencies (keystone-engine, capstone, pyelftools, ubi_reader) **install
+Dependencies (capstone, pyelftools, ubi_reader) **install
 themselves on first run** — no manual `pip` needed (set `PARKLINE_NO_INSTALL=1`
 to opt out and manage them yourself).
 ```sh
