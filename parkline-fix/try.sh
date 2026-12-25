@@ -25,11 +25,16 @@ echo ">> engage reverse and adjust the vertical view; the lines should track."
 echo ">> wrong way -> rerun with '+' ; moves too far -> rerun with shift 1 or 2"
 echo
 
+BRANCH="${BRANCH:-0}"   # 0 = carback/full reverse, 1 = normal/zoom
+echo ">> branch=$BRANCH (0=carback/full, 1=normal/zoom)"
+
 if [ -n "${CONST:-}" ]; then
   echo ">> DEBUG const=$CONST (ignores screenOriginY_Rcw). If the reverse guide"
   echo ">> lines JUMP, we're patching the branch that's actually drawn."
   echo
-  exec "$HERE/deploy_patched.sh" "$BIN" -- --sign "$SIGN" --shift "$SHIFT" --const "$CONST"
+  exec "$HERE/deploy_patched.sh" "$BIN" -- \
+       --branch "$BRANCH" --sign "$SIGN" --shift "$SHIFT" --const "$CONST"
 fi
 
-exec "$HERE/deploy_patched.sh" "$BIN" -- --sign "$SIGN" --shift "$SHIFT"
+exec "$HERE/deploy_patched.sh" "$BIN" -- \
+     --branch "$BRANCH" --sign "$SIGN" --shift "$SHIFT"

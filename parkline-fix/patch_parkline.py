@@ -198,10 +198,11 @@ class Img:
 
 
 def locate(img):
-    """Disassemble ToScreen's carback branch; return (detour_va, join_va,
-    base_reg, store_offsets[4])."""
+    """Disassemble ToScreen; return its two point-projection branches (carback /
+    full-reverse first, then normal / zoom+forward). Each is a dict with the
+    detour point, the bytes to redo at the cave, the join address, base reg and the
+    4 point offsets."""
     ts = img.sym(SYM_TOSCREEN) & ~1
-    # size from symtab if present, else a safe window
     size = 0
     for sec in img.elf.iter_sections():
         if sec.name == ".symtab":
@@ -215,47 +216,56 @@ def locate(img):
     ins = list(md.disasm(code, ts))
 
     def is_pt_store(x):
+        # a projected-point store: str r3,[r4,#imm]  (not the prologue str r0,[r7])
         if x.mnemonic != "str" or len(x.operands) != 2:
             return None
         o0, o1 = x.operands
         if (o0.type == capstone.arm.ARM_OP_REG and o1.type == capstone.arm.ARM_OP_MEM
-                and o1.mem.index == 0):
+                and o1.mem.index == 0
+                and md.reg_name(o0.reg) == "r3" and md.reg_name(o1.mem.base) == "r4"):
             return (md.reg_name(o0.reg), md.reg_name(o1.mem.base), o1.mem.disp)
         return None
 
-    # ToScreen stores the 4 projected points twice: carback group then normal
-    # group. The carback group ends with `str r3,[r4,#imm]` immediately followed by
-    # an unconditional `b <join>` that jumps over the normal group. That str;b is
-    # our 4-byte detour. Find the first such str;b after >=4 point stores.
-    stores = []       # (va, val_reg, base_reg, disp)
-    for i, x in enumerate(ins):
-        st = is_pt_store(x)
-        if st:
-            stores.append((x.address, st[0], st[1], st[2]))
-            continue
-        if x.mnemonic in ("b", "b.w") and x.op_str.startswith("#") and len(stores) >= 4:
-            prev = ins[i - 1]
-            if stores and prev.address == stores[-1][0]:      # b right after a store
-                join_va = int(x.op_str.lstrip("#"), 0)
-                detour_va = stores[-1][0]
-                last4 = stores[-4:]
-                base = last4[-1][2]; val = last4[-1][1]
-                if base != "r4" or val != "r3":
-                    die(f"unexpected store form ({val},[{base}]) — send the binary")
-                if any(s[2] != base for s in last4):
-                    die("carback stores use mixed base regs — send the binary")
-                return detour_va, join_va, base, [s[3] for s in last4]
+    # The 4 projected points are stored twice (two groups of 4). Chunk the point
+    # stores into groups and, for each, read the instruction after the 4th store to
+    # find the detour: a group ending in an unconditional `b` (carback / full view)
+    # steals str+b and returns to the b's target; a group falling through (normal /
+    # zoom view) steals str+next and returns just past it.
+    stores = [(i, x, is_pt_store(x)) for i, x in enumerate(ins) if is_pt_store(x)]
+    branches, grp = [], []
+    for idx, x, st in stores:
+        grp.append((idx, x, st))
+        if len(grp) == 4:
+            last_idx, last_x, last_st = grp[-1]
+            if last_st[0] != "r3" or last_st[1] != "r4" or any(g[2][1] != "r4" for g in grp):
+                die("unexpected store form in ToScreen — send the binary for review")
+            nxt = ins[last_idx + 1] if last_idx + 1 < len(ins) else None
+            offs = [g[2][2] for g in grp]
+            if nxt and nxt.mnemonic in ("b", "b.w") and nxt.op_str.startswith("#"):
+                head = bytes(last_x.bytes)                    # redo the store only
+                join = int(nxt.op_str.lstrip("#"), 0)
+            elif nxt:
+                head = bytes(last_x.bytes) + bytes(nxt.bytes) # redo store + next
+                join = last_x.address + len(last_x.bytes) + len(nxt.bytes)
+            else:
+                die("ToScreen ends unexpectedly — send the binary")
+            branches.append(dict(detour_va=last_x.address, head=head, join=join,
+                                 base="r4", offs=offs))
+            grp = []
+    if len(branches) < 2:
+        die(f"expected 2 point branches in ToScreen, found {len(branches)}")
+    return branches
     die(f"couldn't delimit the carback branch (point stores found={len(stores)})")
 
 
-def build_cave(va, origin_va, base_reg, offs, store_bytes, sign, shift, join_va,
+def build_cave(va, origin_va, base_reg, offs, head_bytes, sign, shift, join_va,
                const=None):
     """Assemble the cave (bytes) at vaddr `va`. Uses r0/r1/r2 as scratch and the
     detected base reg (r4) for `this`. The Y offset is either the live
     screenOriginY_Rcw (const=None) or a fixed debug constant `const`."""
     sub = th_sub_reg if sign == "-" else th_add_reg
     c = bytearray()
-    c += store_bytes                      # redo the overwritten str r3,[r4,#last]
+    c += head_bytes                       # redo the overwritten instruction(s)
     ldr_off = len(c); c += b"\x00\x00"    # ldr rX,[pc,#?]  (backpatched)
     if const is None:
         c += th_ldr_imm(1, 0, 0)          # ldr r1,[r0] -> r1 = *screenOriginY_Rcw
@@ -291,6 +301,9 @@ def main():
     ap.add_argument("--const", type=int, default=None,
                     help="DEBUG: subtract a fixed constant instead of the live "
                          "screenOriginY_Rcw, to check the branch is drawn")
+    ap.add_argument("--branch", type=int, choices=[0, 1], default=0,
+                    help="which ToScreen point branch to patch: 0 = carback / full "
+                         "reverse (default), 1 = normal / zoom+forward")
     a = ap.parse_args()
 
     workdir = tempfile.mkdtemp(prefix="parkline-")
@@ -308,21 +321,23 @@ def main():
 def run_patch(img, buf, a):
 
     origin_va = img.sym(SYM_ORIGIN)
-    detour_va, join_va, base, offs = locate(img)
-    last_off = offs[-1]
+    branches = locate(img)
+    br = branches[a.branch]
+    detour_va, join_va, offs = br["detour_va"], br["join"], br["offs"]
+    head_bytes = br["head"]
+    base_reg = int(br["base"][1:])
+    md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
     print(f"located: ToScreen={img.sym(SYM_TOSCREEN)&~1:#x} "
-          f"screenOriginY_Rcw={origin_va:#x}")
-    print(f"  detour @ {detour_va:#x}  join @ {join_va:#x}  base={base}  "
+          f"screenOriginY_Rcw={origin_va:#x}  (branch {a.branch} = "
+          f"{'carback/full' if a.branch == 0 else 'normal/zoom'})")
+    print(f"  detour @ {detour_va:#x}  join @ {join_va:#x}  base=r{base_reg}  "
           f"point offsets={[hex(o) for o in offs]}")
 
-    # confirm the 4 bytes we steal are str(2)+b(2); keep the str bytes to redo it
+    # confirm the 4 bytes we steal start with the point store (so head redoes it)
     sig = img.read(detour_va, 4)
-    md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
     dd = list(md.disasm(sig, detour_va))
-    if not (len(dd) == 2 and dd[0].mnemonic == "str" and dd[1].mnemonic == "b"):
-        die(f"detour site is not str;b ({sig.hex()}) — aborting to avoid corruption")
-    store_bytes = sig[:2]
-    base_reg = int(base[1:])
+    if not (dd and dd[0].mnemonic == "str"):
+        die(f"detour site is not a store ({sig.hex()}) — aborting to avoid corruption")
 
     # choose cave vaddr above everything, page aligned
     top = 0
@@ -332,7 +347,7 @@ def run_patch(img, buf, a):
     CAVE_VA = (top + 0x10000) & ~0xfff
     CAVE_VA = (CAVE_VA + 0xfff) & ~0xfff
 
-    cave = build_cave(CAVE_VA, origin_va, base_reg, offs, store_bytes, a.sign,
+    cave = build_cave(CAVE_VA, origin_va, base_reg, offs, head_bytes, a.sign,
                       a.shift, join_va, a.const)
     while len(buf) % 0x1000:
         buf.append(0)
