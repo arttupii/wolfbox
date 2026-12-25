@@ -19,28 +19,28 @@ to `0x2fe92`. euiapp is **ET_EXEC**, so the cave uses absolute addressing. The s
 binary is never modified — output is `euiapp.patched`, run from /tmp (reversible).
 
 ## Usage
+Input can be the **firmware .bin directly** (recommended) or an euiapp ELF.
 ```sh
-pip install keystone-engine capstone
+pip install keystone-engine capstone pyelftools ubi_reader
 
-# patch only:
-python3 parkline-fix/patch_parkline.py <stock-euiapp> -o /tmp/euiapp.patched
+# straight from the firmware .bin (parses the U-Boot script, carves the
+# oneed_cust UBIFS, extracts euiapp with ubireader, then patches):
+python3 parkline-fix/patch_parkline.py <firmware.bin> -o /tmp/euiapp.patched
 
 # patch + run on device (Wi-Fi hop):
 DASHCAM_SSID="WOLFBOX-G850pro-9749" DASHCAM_PASS="12345678" \
   HOME_SSID="MiniMe" HOME_PASS="<minime>" \
-  tools/wifi-run.sh parkline-fix/deploy_patched.sh <stock-euiapp>
+  tools/wifi-run.sh parkline-fix/deploy_patched.sh <firmware.bin>
 ```
-Get `<stock-euiapp>` from the firmware extraction, or copy it off the device
-(`/oneed_cust/UI/ol_ui/euiapp`).
 
-### Version safety — do NOT update firmware
-The patch addresses are hard-coded for the analysed euiapp build. **A newer
-firmware would have different addresses**, so updating would break the patch, not
-help it. The patcher guards against this: it checks a byte signature at the detour
-site (`0x2fe4e`) and an anchor (`0x29c0e`) and **refuses** if they don't match,
-printing the input's sha1. If it refuses, pull the euiapp off *your* device and
-send it — the addresses get re-derived for your exact build. Best practice: patch
-the euiapp pulled from your own device; the guard confirms the match.
+### Version-tolerant — survives firmware updates
+Nothing is hard-coded. The patcher reads the oneed_cust offset from the firmware
+script, resolves `EBackline::ToScreen` and `screenOriginY_Rcw` from the symbol
+table, and disassembles ToScreen's carback branch to find the detour point, the
+four point-store offsets, and the join address dynamically. It aborts safely if
+the detour site isn't the expected `str;b`, or if symbols are missing (then send
+the .bin and the fix is re-derived). So updating firmware is fine — just re-run it
+on the new .bin.
 
 ## Calibration
 The offset source is correct; only sign and scale may need tuning on device:
