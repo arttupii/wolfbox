@@ -19,6 +19,7 @@
 #include "input.h"
 #include "cardv.h"
 #include "gpio.h"
+#include "config.h"
 #include <stdio.h>
 #include <string.h>
 #include <signal.h>
@@ -96,7 +97,8 @@ int main(void) {
     cardv_open();
     int gfd = gpio_open_input(GPIO_CARBACK);
 
-    int view = 0, rec_on = 0, mic_on = 1, pressed = -1;
+    int view = 0, rec_on = 0, pressed = -1;
+    int mic_on = config_get_int("SoundRecord", 1);   /* reflect the stored setting */
     int reversing = 0, rev_cnt = 0;
     cardv_send(views[view].code, NULL, 0);
     draw_ui(&c, view, rec_on, mic_on, pressed, reversing);
@@ -145,7 +147,9 @@ int main(void) {
                             fprintf(stderr, ">> lock (0x601)\n"); break;
                         case T_MIC:
                             mic_on = !mic_on;
-                            fprintf(stderr, ">> mic %s (no cardv code yet)\n", mic_on ? "ON" : "OFF"); break;
+                            config_set_int("SoundRecord", mic_on);
+                            fprintf(stderr, ">> mic %s (Camera.Menu.SoundRecord=%d)\n",
+                                    mic_on ? "ON" : "OFF", mic_on); break;
                         case T_BRIGHT: {
                             int p = bl_cycle();
                             fprintf(stderr, ">> brightness %d%%\n", p); break; }
