@@ -10,13 +10,18 @@
 #   any:    pip install ziglang           (then this script finds it)
 #
 # Build:
-#   ./build-glibc.sh                      # base UI only
-#   VSYS=/path/to/device/lib ./build-glibc.sh   # with browser/player
+#   ./build-glibc.sh                      # uses the repo's own lib/ (default)
+#   VSYS= ./build-glibc.sh                # base UI only (no vendor link)
+#   VSYS=/other/device/lib ./build-glibc.sh
 #
-# VSYS must hold the device libraries (from the firmware rootfs /lib): libDCF.so,
-# libmi_*.so, libavformat/avcodec/avutil (symlink the versioned names to plain
-# libav*.so). Leave VSYS unset to build the base UI (no browser/player) only.
+# The vendor libs ship in the repo under lib/ (libDCF, libmi_*, libav* — the av
+# ones already renamed to unversioned .so), so VSYS defaults there and the build
+# is self-contained. Set VSYS= (empty) to skip vendor linking. These libs are only
+# needed at LINK time; at runtime the device resolves them from its own /lib.
 set -e
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# default VSYS to the repo's bundled vendor libs, unless explicitly set/cleared
+if [ -z "${VSYS+x}" ] && [ -f "$HERE/../lib/libDCF.so" ]; then VSYS="$HERE/../lib"; fi
 # find a zig: explicit $ZIG, else `zig` on PATH (brew), else pip's ziglang
 if [ -z "$ZIG" ]; then
     if command -v zig >/dev/null 2>&1; then ZIG="zig"
