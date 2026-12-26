@@ -18,7 +18,7 @@ deep on each area.
 | Path | What |
 |---|---|
 | `docs/reverse-engineering.md` | **master RE reference** (read this first) |
-| `docs/*.md` | deep-dive notes per area (firmware, parkline bug, own-UI interfaces, …) |
+| `docs/*.md` | deep-dive notes per area (firmware, parkline bug, own-UI interfaces, **playback & file management**, …) |
 | `ui/` | from-scratch replacement UI (musl static `euiapp`): fb, touch, backlight, cardv IPC, icon toolbar, view switching, vertical pan, record/photo/lock, GPIO47 auto-reverse |
 | `tools/` | dev loop — run a build from `/tmp` (`RunAndWatch.sh`, `UploadAndTry.sh`, `wifi-run.sh`, `restore.sh`) |
 | `parkline-fix/` | binary-patch tooling to fix the stock reverse guide lines (version-tolerant; extracts euiapp from the `.bin`), + its investigation |

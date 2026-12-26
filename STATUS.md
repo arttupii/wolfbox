@@ -53,7 +53,8 @@ kill the stock program, copy ours to /tmp, run it. See `tools/`.
 - [x] reverse auto-detect (GPIO47)
 - [x] icon toolbar UI
 - [ ] front vertical offset (Foffset menu route)
-- [ ] M4 correct parklines (own UI), and/or original-binary parkline fix
+- [ ] M4 correct parklines — own-UI overlay + calibration mode (design decided; see `docs/reverse-engineering.md` §15)
+- [ ] M5 file browser + video playback (reversed: `app_rep_*` over libDCF + MI/FFmpeg; needs a glibc-dynamic module — see `docs/playback-and-files.md`)
 
 ## Parkline fix on the ORIGINAL binary (built, stalled on device)
 Tooling: `parkline-fix/` — version-tolerant Thumb patcher (no keystone; extracts

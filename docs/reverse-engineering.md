@@ -177,6 +177,23 @@ Steps: read default vertices (`app_setting 0x34`, 16 bytes = 4 points) + the sca
 factors; draw the 4-point guides when reversing + zoomed; offset Y by our own pan
 state; optionally make points draggable.
 
+### M4 design (own UI) — decided
+- On reverse (GPIO47, as now), default to the **normal/full** rear view, **not**
+  forced zoom. The user chooses zoom or full (the existing view buttons). The
+  reverse *state* still comes from the GPIO pin.
+- Our UI draws **only the guide lines as an overlay** on top of the (cardv-driven)
+  video — it does not touch cardv's point sets or the stock `ToScreen`/`HitTest`,
+  so nothing breaks touch. The lines are ours, in our framebuffer layer.
+- Line **calibration is its own mode/feature** in the own UI: a dedicated screen to
+  adjust the 4 line points, persisted (e.g. to our own config, or back to
+  `app_setting 0x34`). Keeps calibration out of the live reverse view.
+- Because the lines are ours and we know the pan offset (we send the `0xa1e`
+  deltas), tracking is correct by construction — no cardv read, no shared state.
+
+This is why the stock-binary patch was dropped: in the stock UI the drawn and
+hit-test coordinates are the same field, so shifting lines broke touch; in our own
+UI the lines are a separate overlay with no such coupling.
+
 ## 16. Key addresses
 **euiapp**: `EBackline::ToScreen` 0x2fdd8 · `app_coord_toScreen` 0x56d94 ·
 `app_coord_toVideo` 0x56b0c · `EBackline::Load` 0x2fda8 · `EBackline::HitTest`
