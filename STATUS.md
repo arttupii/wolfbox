@@ -35,7 +35,7 @@ kill the stock program, copy ours to /tmp, run it. See `tools/`.
 | **Parklines (reverse guides)** | Original bug root-caused: `EBackline::ToScreen`→`app_coord_toScreen` scales `(model*scale)>>11` with **no vertical offset**; euiapp never sees cardv's crop-Y. `BackCaroffset` is **dead code**. Correct lines not yet drawn in our UI (M4). |
 | Mic button | **Wired** — toggles `Camera.Menu.SoundRecord` via nvconf (applies next clip/reboot) |
 | Brightness button | **Wired** — PWM `pwm3/duty_cycle`, **INVERTED** (low duty = bright); ping-pong 100/75/50/30% (live). Floored at 30% so it never blanks the screen |
-| Front vertical | **Wired** (corrected). Front-view drag sends `0xa1c`/`0xa1d` **with an ASCII "%d" payload** — the same transport as `0xa1e`. Root cause of the earlier lock: we sent them with an EMPTY payload, so cardv atoi()'d garbage and froze on front-zoom. Confirmed in euiapp `app_pip_tpmoveY`@0x57c14 (sprintf "%d" + strlen + send for all three codes) |
+| Front vertical | **Working.** Front-view drag sends `0xa1c` with a signed ASCII "%d" delta (same transport as `0xa1e`). Earlier lock was an empty payload; `0xa1d` is inert and unused; direction = data sign |
 | Settings menu | All settings are nvconf vars `Camera.Menu.*` (type 0, `/customer/wifi/nvconf`); own-UI settings screen = nvconf editor (config.c helper exists) |
 | Playback / file browser | Reversed (M5) — see `docs/playback-and-files.md`; needs glibc-dynamic module |
 | UI orientation | `UI_FLIP` compile flag exists if the toolbar lands upside-down / wrong edge — not yet confirmed on device |

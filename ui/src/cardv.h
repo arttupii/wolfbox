@@ -30,10 +30,10 @@ int cardv_send(int code, const void *data, int len); /* send a command code; 0 o
  */
 #define CARDV_PAN_Y      0x0a1e   /* rear-zoom vertical pan; data = ascii int */
 /* non-zoom (front/full) vertical. Reversed from euiapp app_pip_tpmoveY @0x57c14:
- * stock sends these with an ASCII "%d" data payload (sprintf+strlen+send) — the
- * SAME transport as 0xa1e. Sending them with an EMPTY payload makes cardv atoi()
- * garbage and lock into a stuck front-zoom (that was our earlier bug). Always
- * send an ASCII decimal payload, exactly like CARDV_PAN_Y. */
-#define CARDV_FY_UP      0x0a1c   /* front/full vertical, data = ascii int */
-#define CARDV_FY_DN      0x0a1d   /* front/full vertical, data = ascii int */
+ * stock sprintf("%d")s the delta and sends it as the data payload (same transport
+ * as 0xa1e). Confirmed working: send 0xa1c with a SIGNED ascii delta — direction
+ * is the data sign, exactly like CARDV_PAN_Y. An EMPTY payload locks cardv into a
+ * stuck front-zoom (our first bug); 0xa1d proved inert on-device (unused). */
+#define CARDV_FY_UP      0x0a1c   /* front/full vertical, data = signed ascii int */
+#define CARDV_FY_DN      0x0a1d   /* inert on this unit; kept for reference */
 #endif
