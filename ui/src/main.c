@@ -181,14 +181,18 @@ int main(void) {
                         int d = dy * PAN_DIR;
                         char buf[16]; int n = snprintf(buf, sizeof buf, "%d", d);
                         if (views[view].cont || reversing) {   /* rear-zoom pan */
-                            cardv_send(CARDV_PAN_Y, buf, n);   /* 0xa1e */
+                            cardv_send(CARDV_PAN_Y, buf, n);   /* 0xa1e: signed delta */
                             fprintf(stderr, ">> pan dy=%d (0xa1e) %s\n", d, views[view].name);
                         } else if (view == B_FRONT) {          /* front vertical */
-                            /* stock sends 0xa1c/0xa1d WITH an ascii "%d" payload
-                             * (same as 0xa1e); empty payload locks cardv. */
+                            /* direction is the CODE (0xa1c up / 0xa1d down); cardv
+                             * wants the MAGNITUDE as the ascii payload, not a signed
+                             * delta (stock sends the same value for both codes). */
+                            int mag = d < 0 ? -d : d;
                             int code = (d >= 0) ? CARDV_FY_UP : CARDV_FY_DN;
-                            cardv_send(code, buf, n);
-                            fprintf(stderr, ">> front-Y d=%d (%#x)\n", d, code);
+                            char mb[16]; int mn = snprintf(mb, sizeof mb, "%d", mag);
+                            cardv_send(code, mb, mn);
+                            fprintf(stderr, ">> front-Y %s mag=%d (%#x)\n",
+                                    d >= 0 ? "up" : "down", mag, code);
                         }
                         /* both / rear-full: no vertical adjust */
                     }
