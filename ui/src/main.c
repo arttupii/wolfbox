@@ -57,35 +57,38 @@ static const int t_icon[NT] = { IC_RECORD, IC_VIEW, IC_SNAP, IC_LOCK, IC_MIC, IC
 #define REV_DEBOUNCE 3
 
 static int SW, SH, TB_TOP, CELLW;
-#define SAFE_X 44          /* rounded screen clips the corners — keep content in */
+static int MENU_X0, MENU_W;   /* centered menu/list band (not full width) */
+#define MENU_FRAC_NUM 7       /* band width = SW * 7/10, centered */
+#define MENU_FRAC_DEN 10
 
-static int cell_cx(int i) { return SAFE_X + CELLW / 2 + i * CELLW; }
-static int cell_hit(int sx) { int i = (sx - SAFE_X) / CELLW; return i < 0 ? 0 : i >= NT ? NT-1 : i; }
+static int cell_cx(int i) { return MENU_X0 + CELLW / 2 + i * CELLW; }
+static int cell_hit(int sx) { int i = (sx - MENU_X0) / CELLW; return i < 0 ? 0 : i >= NT ? NT-1 : i; }
 
 static void draw_ui(canvas_t *c, int view, int rec_on, int mic_on,
-                    int pressed, int reversing) {
+                    int pressed, int reversing, int show_bar) {
     fb_clear(c->fb, CLR_TRANSPARENT);
 
-    /* bottom toolbar bar */
-    cv_rect(c, 0, TB_TOP, SW, SH - TB_TOP, CLR_BAR);
-
-    int cy = TB_TOP + (SH - TB_TOP) / 2, s = 28;
-    for (int i = 0; i < NT; i++) {
-        uint32_t col = CLR_DIM;
-        int active = (i == T_REC && rec_on);
-        if (i == T_REC && rec_on) col = CLR_RED;
-        if (i == T_MIC && !mic_on) col = ARGB(255,120,120,120);
-        icon_draw(c, t_icon[i], cell_cx(i), cy, s, col, active);
-        if (i == pressed)                         /* orange highlight underline */
-            cv_rect(c, cell_cx(i) - s, SH - 6, 2 * s, 6, CLR_ORANGE);
+    if (show_bar) {
+        /* centered bottom toolbar band (not full width) */
+        int pad = 16;
+        cv_rect(c, MENU_X0 - pad, TB_TOP, MENU_W + 2*pad, SH - TB_TOP, CLR_BAR);
+        int cy = TB_TOP + (SH - TB_TOP) / 2, s = 28;
+        for (int i = 0; i < NT; i++) {
+            uint32_t col = CLR_DIM;
+            int active = (i == T_REC && rec_on);
+            if (i == T_REC && rec_on) col = CLR_RED;
+            if (i == T_MIC && !mic_on) col = ARGB(255,120,120,120);
+            icon_draw(c, t_icon[i], cell_cx(i), cy, s, col, active);
+            if (i == pressed)                         /* orange highlight underline */
+                cv_rect(c, cell_cx(i) - s, SH - 6, 2 * s, 6, CLR_ORANGE);
+        }
+        cv_disc(c, cell_cx(T_VIEW), TB_TOP - 14, 7, views[view].dot);
     }
-    /* current-view colour dot above the view icon */
-    cv_disc(c, cell_cx(T_VIEW), TB_TOP - 14, 7, views[view].dot);
 
-    /* top-left record indicator */
-    if (rec_on) cv_disc(c, 40, 34, 12, CLR_RED);
+    /* top-left record indicator (always visible) */
+    if (rec_on) cv_disc(c, MENU_X0, 34, 12, CLR_RED);
     /* top-right reverse indicator */
-    if (reversing) icon_draw(c, IC_REAR, SW - 48, 40, 26, CLR_YELLOW, 0);
+    if (reversing) icon_draw(c, IC_REAR, SW - MENU_X0, 40, 26, CLR_YELLOW, 0);
 
     fb_flush(c->fb);
 }
@@ -96,20 +99,22 @@ static void draw_browser(canvas_t *c, int scroll) {
     fb_clear(c->fb, CLR_TRANSPARENT);
     int n = browser_count();
     int listh = TB_TOP;
+    int lx = MENU_X0, lw = MENU_W;                         /* centered list band */
     for (int i = 0; i < n; i++) {
         int y = i * ROWH - scroll;
         if (y + ROWH <= 0 || y >= listh) continue;         /* off-screen */
-        if (i & 1) cv_rect(c, 0, y, SW, ROWH, ARGB(255,24,26,30));
+        if (i & 1) cv_rect(c, lx, y, lw, ROWH, ARGB(255,24,26,30));
         uint32_t tc = browser_locked(i) ? CLR_YELLOW : ARGB(255,235,235,235);
-        if (browser_locked(i)) icon_draw(c, IC_LOCK, SAFE_X + 2, y + ROWH/2, 16, CLR_YELLOW, 0);
-        seg_text(c, SAFE_X + 34, y + (ROWH-34)/2, 34, browser_label(i), tc);
-        icon_draw(c, IC_PLAY, SW - SAFE_X - 10, y + ROWH/2, 16, CLR_DIM, 0);
-        cv_rect(c, SAFE_X, y + ROWH - 1, SW - 2*SAFE_X, 1, ARGB(255,40,44,50));
+        if (browser_locked(i)) icon_draw(c, IC_LOCK, lx + 14, y + ROWH/2, 16, CLR_YELLOW, 0);
+        seg_text(c, lx + 40, y + (ROWH-34)/2, 34, browser_label(i), tc);
+        icon_draw(c, IC_PLAY, lx + lw - 24, y + ROWH/2, 16, CLR_DIM, 0);
+        cv_rect(c, lx, y + ROWH - 1, lw, 1, ARGB(255,40,44,50));
     }
     if (n == 0)                                            /* empty: show dashes */
-        seg_text(c, SAFE_X + 34, (listh-34)/2, 34, "---- --:--:--", CLR_DIM);
-    /* bottom bar: back (left) + count */
-    cv_rect(c, 0, TB_TOP, SW, SH - TB_TOP, CLR_BAR);
+        seg_text(c, lx + 40, (listh-34)/2, 34, "---- --:--:--", CLR_DIM);
+    /* bottom bar (centered): back on the left, close on the replay cell */
+    int pad = 16;
+    cv_rect(c, MENU_X0 - pad, TB_TOP, MENU_W + 2*pad, SH - TB_TOP, CLR_BAR);
     icon_draw(c, IC_PLAY, cell_cx(T_REPLAY), TB_TOP + (SH-TB_TOP)/2, 28, CLR_ORANGE, 1);
     icon_draw(c, IC_REAR, cell_cx(0), TB_TOP + (SH-TB_TOP)/2, 26, CLR_DIM, 0); /* back */
     fb_flush(c->fb);
@@ -121,7 +126,9 @@ int main(void) {
     fb_t fb;
     if (fb_open(&fb, "/dev/fb0") != 0) return 1;
     canvas_t c; cv_init(&c, &fb);
-    SW = c.sw; SH = c.sh; TB_TOP = SH - 92; CELLW = (SW - 2*SAFE_X) / NT;
+    SW = c.sw; SH = c.sh; TB_TOP = SH - 92;
+    MENU_W = SW * MENU_FRAC_NUM / MENU_FRAC_DEN; MENU_X0 = (SW - MENU_W) / 2;
+    CELLW = MENU_W / NT;
 
     bl_init();
     int tfd = touch_open(NULL);
@@ -130,6 +137,7 @@ int main(void) {
 
     store_load();                                    /* our own settings file */
     int pressed = -1;
+    int bar_vis = 1, idle_ms = 0;                    /* toolbar auto-hide (10s) */
     int view   = store_get_int("view", 0);           /* restore selections */
     int rec_on = store_get_int("recording", 0);
     int mic_on = store_get_int("mic", 1);
@@ -140,7 +148,7 @@ int main(void) {
     config_set_int("SoundRecord", mic_on);           /* make cardv match our mic state */
     cardv_send(views[view].code, NULL, 0);
     cardv_send(rec_on ? CARDV_REC_ON : CARDV_REC_OFF, NULL, 0);
-    draw_ui(&c, view, rec_on, mic_on, pressed, reversing);
+    draw_ui(&c, view, rec_on, mic_on, pressed, reversing, bar_vis);
     fprintf(stderr, "own-ui: toolbar ready (%dx%d), view=%s rec=%d mic=%d\n",
             SW, SH, views[view].name, rec_on, mic_on);
 
@@ -158,7 +166,7 @@ int main(void) {
             if (want != reversing) {
                 if (++rev_cnt >= REV_DEBOUNCE) {
                     reversing = want; rev_cnt = 0;
-                    draw_ui(&c, view, rec_on, mic_on, pressed, reversing);
+                    if (mode == 0) draw_ui(&c, view, rec_on, mic_on, pressed, reversing, bar_vis);
                     fprintf(stderr, ">> reverse %s\n", reversing ? "ENGAGED" : "released");
                 }
             } else rev_cnt = 0;
@@ -184,7 +192,8 @@ int main(void) {
                 prev_down = 1;
             } else {
                 if (prev_down) {
-                    if (bpress == 2) { mode = 0; draw_ui(&c, view, rec_on, mic_on, pressed, reversing); }
+                    if (bpress == 2) { mode = 0; bar_vis = 1; idle_ms = 0;
+                                       draw_ui(&c, view, rec_on, mic_on, pressed, reversing, bar_vis); }
                     else if (bpress == 1 && !bmoved) {
                         int row = (bsy0 + scroll) / ROWH;
                         if (row >= 0 && row < browser_count())
@@ -197,7 +206,11 @@ int main(void) {
             if (t.down && t.x >= 0 && t.y >= 0) {
                 int fx, fy; touch_to_fb(&t, fb.w, fb.h, &fx, &fy);
                 int sx, sy; cv_inv(&c, fx, fy, &sx, &sy);
-                if (!prev_down) {                          /* press edge */
+                idle_ms = 0;                               /* activity: keep bar up */
+                if (!prev_down && !bar_vis) {              /* hidden -> first tap reveals */
+                    bar_vis = 1; prev_down = 1;
+                    draw_ui(&c, view, rec_on, mic_on, pressed, reversing, bar_vis);
+                } else if (!prev_down) {                   /* press edge */
                     if (sy >= TB_TOP) {                    /* toolbar */
                         int i = cell_hit(sx);
                         dragging = 0; pressed = i;
@@ -235,7 +248,7 @@ int main(void) {
                         case T_SET:
                             fprintf(stderr, ">> settings (todo)\n"); break;
                         }
-                        if (mode == 0) draw_ui(&c, view, rec_on, mic_on, pressed, reversing);
+                        if (mode == 0) draw_ui(&c, view, rec_on, mic_on, pressed, reversing, bar_vis);
                     } else {                               /* video area -> pan */
                         dragging = 1; last_fx = fx;
                     }
@@ -261,6 +274,13 @@ int main(void) {
                 prev_down = 1;
             } else { prev_down = 0; dragging = 0; }
           }
+        }
+        if (mode == 0 && bar_vis) {                    /* auto-hide after 10s idle */
+            idle_ms += 16;
+            if (idle_ms >= 10000) {
+                bar_vis = 0; pressed = -1;
+                draw_ui(&c, view, rec_on, mic_on, pressed, reversing, bar_vis);
+            }
         }
         usleep(16000);
     }
