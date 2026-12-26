@@ -146,8 +146,9 @@ int main(void) {
                         case T_MIC:
                             mic_on = !mic_on;
                             fprintf(stderr, ">> mic %s (no cardv code yet)\n", mic_on ? "ON" : "OFF"); break;
-                        case T_BRIGHT:
-                            fprintf(stderr, ">> brightness (todo)\n"); break;
+                        case T_BRIGHT: {
+                            int p = bl_cycle();
+                            fprintf(stderr, ">> brightness %d%%\n", p); break; }
                         case T_SET:
                             fprintf(stderr, ">> settings (todo)\n"); break;
                         }
