@@ -33,10 +33,10 @@ kill the stock program, copy ours to /tmp, run it. See `tools/`.
 |---|---|
 | **Front vertical offset** | Front crop is `Camera.Menu.Foffset`; `0xa1e` does NOT move the front. The non-zoom `%3` probe (`0xa1c`/`0xa1d`) **destabilised cardv (stuck on front camera)** and was removed. Front needs the Foffset **menu-setting route** (TODO). |
 | **Parklines (reverse guides)** | Original bug root-caused: `EBackline::ToScreen`→`app_coord_toScreen` scales `(model*scale)>>11` with **no vertical offset**; euiapp never sees cardv's crop-Y. `BackCaroffset` is **dead code**. Correct lines not yet drawn in our UI (M4). |
-| Mic button | Reversed: setting `Camera.Menu.SoundRecord` (config.ini) — see `docs/settings-and-config.md`; not wired yet |
-| Brightness button | PWM `pwm3/duty_cycle` (direct, instant) / setting `Camera.Menu.Bklight` — not wired yet |
-| Front vertical offset | Reversed: setting `Camera.Menu.Foffset` (safe route; live `0xa1c/0xa1d` destabilises cardv) |
-| Settings menu | All settings are `Camera.Menu.*` in `/misc/config.ini` (iniparser) + nvconf; own-UI settings screen = config editor |
+| Mic button | **Wired** — toggles `Camera.Menu.SoundRecord` via nvconf (applies next clip/reboot) |
+| Brightness button | **Wired** — PWM `pwm3/duty_cycle` cycle 100/75/50/25% (live) |
+| Front vertical offset | **Wired** — front-view drag adjusts `Camera.Menu.Foffset` via nvconf (applies next clip/reboot; safe route — live `0xa1c/0xa1d` destabilises cardv) |
+| Settings menu | All settings are nvconf vars `Camera.Menu.*` (type 0, `/customer/wifi/nvconf`); own-UI settings screen = nvconf editor (config.c helper exists) |
 | Playback / file browser | Reversed (M5) — see `docs/playback-and-files.md`; needs glibc-dynamic module |
 | UI orientation | `UI_FLIP` compile flag exists if the toolbar lands upside-down / wrong edge — not yet confirmed on device |
 | `0xa22` (swap pip), `0xa1c`/`0xa1d` | Semantics only partially pinned |
