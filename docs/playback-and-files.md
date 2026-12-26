@@ -78,3 +78,15 @@ launch it, or the whole UI can move to glibc-dynamic for consistency.
 
 Open: exact bplayer entry (`open_demux`/`video_decode_thread`/`stream_seek` live in
 a lib — trace which), and the MI_VDEC→MI_DISP channel wiring for live preview.
+
+## Toolchain SOLVED — Zig, build off-device
+The glibc/musl blocker is gone. **Zig** cross-compiles C to the device's exact
+glibc: `zig cc -target arm-linux-gnueabihf.2.30`. Verified: the whole existing UI
+builds glibc-dynamic unchanged (max GLIBC sym 2.7), interpreter
+`/lib/ld-linux-armhf.so.3`, and links against the device vendor `.so`s
+(libDCF/libmi_*/libav*) with `-Wl,--allow-shlib-undefined`. No macOS glibc
+toolchain and no SigmaStar SDK needed — build on a Linux host (or in CI) and ship
+the binary; the Mac only runs the musl build if we still want it. See
+`ui/build-glibc.sh` (set `VSYS=<device /lib>` for the browser/player build).
+Decision: the whole UI moves to glibc-dynamic. C-only (vendor APIs are C), so no
+libstdc++ dependency.
