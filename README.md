@@ -8,6 +8,10 @@ application without reflashing.
 > only findings and my own tooling. Firmware images come from the vendor:
 > <https://wolfbox.com/pages/firmware> (G850 Pro: `G850pro_20241114G`).
 
+> ⚠️ **Warning for the next person:** making this work may cost you your night's
+> sleep — no on-device debugger, every change is a build-deploy-squint cycle, and
+> the camera *will* freeze on the front view at 2 a.m. Proceed anyway. 🔧
+
 **New here? Start with [`docs/HANDOFF.md`](docs/HANDOFF.md)** — the big picture,
 the key architecture lesson (cardv vs euiapp — who owns what), what works, the
 parkline outcome, build/deploy, gotchas and open paths. Then

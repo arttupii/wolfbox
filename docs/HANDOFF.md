@@ -4,6 +4,11 @@ Everything learned about the **WOLFBOX G850 Pro** (SigmaStar SSC8838G) and the
 state of the modding effort, written for the next person. Personal research on
 owned hardware; no vendor binaries redistributed.
 
+> ⚠️ **Warning:** getting any of this to actually work may cost you your night's
+> sleep. There is no on-device debugger, every change is a build-deploy-squint
+> cycle, and the camera will happily freeze on the front view at 2 a.m. You have
+> been warned. Proceed anyway. 🔧
+
 This is the narrative + the hard-won lessons. For the deep reference use
 [`reverse-engineering.md`](reverse-engineering.md); for the parkline saga
 [`../parkline-fix/investigation.md`](../parkline-fix/investigation.md); for
