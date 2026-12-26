@@ -149,3 +149,29 @@ iteration.
 | `mydraw_ai_adas` (applies front origin: `coord - origin`) | `0x26db2` |
 | backline vertices setting id | `0x34` (`app_setting_get`) |
 | detour point (`b 0x2fe92`) | `0x2fe50` |
+
+## UPDATE — the zoom-reverse lines are drawn by CARDV, not euiapp
+On-device the euiapp `ToScreen` patch moved the FULL-reverse lines but NOT the
+zoom-reverse lines. Reason found: **cardv draws its own guide lines** into the
+video via MI_RGN — strings in cardv: `DrawLine`, `MI_RGN_Create/UpdateCanvas/
+AttachToChn`, `OSD_DrawVideoStamp`, `MenuSettingConfig()->uiBackLineStatus`,
+`Camera.Menu.BacklineStatus`, and a backcar window log `BackCar WIN: %d, %d,
+MOVE UP %d` with `getBackCarOffset`/`setBackCarOffset`/`BackCaroffset`/`Roffset`,
+`R_BackCar_FULL`.
+
+So the parkline fix is really TWO drawers:
+1. **Full-reverse lines** = euiapp `EBackline` (OSD fb). Fix = the `ToScreen`
+   carback-branch patch using `screenOriginY_Rcw` (above). Confirmed to move them.
+2. **Zoom-reverse lines** = cardv MI_RGN `DrawLine`, drawn on the video. cardv also
+   shifts the backcar crop window ("MOVE UP") by `BackCaroffset`. The zoom lines
+   don't track because the line draw and the crop shift use different offsets (or
+   the lines aren't shifted at all). This is the view the user actually uses.
+
+### Next for the zoom view
+- Quick empirical check (no reversing): vary `Camera.Menu.BackCaroffset` via
+  `/customer/wifi/nvconf set 0 Camera.Menu.BackCaroffset <N>` and watch whether the
+  zoom crop and/or the lines move. If both move together → settings-only fix. If
+  only the crop moves → cardv patch needed on the DrawLine Y.
+- RE: find the function behind `BackCar WIN …MOVE UP` (ADR-referenced @ rodata
+  0xc1890) and the backcar `DrawLine` calls; check whether the line Y already
+  includes the offset. Then either set the value or code-cave cardv like euiapp.
