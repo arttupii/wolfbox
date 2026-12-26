@@ -184,15 +184,11 @@ int main(void) {
                             cardv_send(CARDV_PAN_Y, buf, n);   /* 0xa1e: signed delta */
                             fprintf(stderr, ">> pan dy=%d (0xa1e) %s\n", d, views[view].name);
                         } else if (view == B_FRONT) {          /* front vertical */
-                            /* direction is the CODE (0xa1c up / 0xa1d down); cardv
-                             * wants the MAGNITUDE as the ascii payload, not a signed
-                             * delta (stock sends the same value for both codes). */
-                            int mag = d < 0 ? -d : d;
-                            int code = (d >= 0) ? CARDV_FY_UP : CARDV_FY_DN;
-                            char mb[16]; int mn = snprintf(mb, sizeof mb, "%d", mag);
-                            cardv_send(code, mb, mn);
-                            fprintf(stderr, ">> front-Y %s mag=%d (%#x)\n",
-                                    d >= 0 ? "up" : "down", mag, code);
+                            /* single code (0xa1c) with the SIGNED delta — direction
+                             * is the data sign, same as the rear pan. (0xa1d turned
+                             * out inert; magnitude-only got stuck at the top.) */
+                            cardv_send(CARDV_FY_UP, buf, n);
+                            fprintf(stderr, ">> front-Y d=%d (0xa1c signed)\n", d);
                         }
                         /* both / rear-full: no vertical adjust */
                     }
