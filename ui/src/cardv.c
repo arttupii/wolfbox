@@ -24,13 +24,16 @@ int cardv_open(void) {
 }
 
 int cardv_send(int code, const void *data, int len) {
-    if (qid < 0) return -1;
+    if (qid < 0) {
+        fprintf(stderr, "cardv: NOT CONNECTED — cmd %#x dropped (no queue)\n", code);
+        return -1;
+    }
     if (len < 0) len = 0;
     if (len > (int)sizeof(((struct cardv_msg *)0)->data)) len = sizeof(((struct cardv_msg *)0)->data);
     struct cardv_msg m;
     m.mtype = 1; m.code = code; m.len = len;
     if (len && data) memcpy(m.data, data, len);
     int r = msgsnd(qid, &m, 8 + len, 0);   /* msgsz = code(4)+len(4)+data(len) */
-    if (r < 0) perror("msgsnd");
+    if (r < 0) fprintf(stderr, "cardv: msgsnd(cmd %#x) FAILED: %m\n", code);
     return r;
 }
