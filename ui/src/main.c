@@ -21,6 +21,8 @@
 #include "gpio.h"
 #include "config.h"
 #include "store.h"
+#include "seg.h"
+#include "browser.h"
 #include <stdio.h>
 #include <string.h>
 #include <signal.h>
@@ -47,8 +49,8 @@ static view_t views[] = {
 enum { B_FRONT, B_BOTH, B_RFULL, B_RZOOM };   /* view indices */
 
 /* toolbar buttons */
-enum { T_REC, T_VIEW, T_SNAP, T_LOCK, T_MIC, T_BRIGHT, T_SET, NT };
-static const int t_icon[NT] = { IC_RECORD, IC_VIEW, IC_SNAP, IC_LOCK, IC_MIC, IC_BRIGHT, IC_SETTINGS };
+enum { T_REC, T_VIEW, T_SNAP, T_LOCK, T_MIC, T_BRIGHT, T_REPLAY, T_SET, NT };
+static const int t_icon[NT] = { IC_RECORD, IC_VIEW, IC_SNAP, IC_LOCK, IC_MIC, IC_BRIGHT, IC_PLAY, IC_SETTINGS };
 
 #define PAN_DEADZONE 5
 #define PAN_DIR      (-1)
@@ -86,6 +88,31 @@ static void draw_ui(canvas_t *c, int view, int rec_on, int mic_on,
     fb_flush(c->fb);
 }
 
+#define ROWH 70
+/* file browser list; `scroll` is the pixel offset from the top of the list. */
+static void draw_browser(canvas_t *c, int scroll) {
+    fb_clear(c->fb, CLR_TRANSPARENT);
+    int n = browser_count();
+    int listh = TB_TOP;
+    for (int i = 0; i < n; i++) {
+        int y = i * ROWH - scroll;
+        if (y + ROWH <= 0 || y >= listh) continue;         /* off-screen */
+        if (i & 1) cv_rect(c, 0, y, SW, ROWH, ARGB(255,24,26,30));
+        uint32_t tc = browser_locked(i) ? CLR_YELLOW : ARGB(255,235,235,235);
+        if (browser_locked(i)) icon_draw(c, IC_LOCK, 34, y + ROWH/2, 16, CLR_YELLOW, 0);
+        seg_text(c, 64, y + (ROWH-34)/2, 34, browser_label(i), tc);
+        icon_draw(c, IC_PLAY, SW - 44, y + ROWH/2, 16, CLR_DIM, 0);
+        cv_rect(c, 0, y + ROWH - 1, SW, 1, ARGB(255,40,44,50));
+    }
+    if (n == 0)                                            /* empty: show dashes */
+        seg_text(c, 64, (listh-34)/2, 34, "---- --:--:--", CLR_DIM);
+    /* bottom bar: back (left) + count */
+    cv_rect(c, 0, TB_TOP, SW, SH - TB_TOP, CLR_BAR);
+    icon_draw(c, IC_PLAY, cell_cx(T_REPLAY), TB_TOP + (SH-TB_TOP)/2, 28, CLR_ORANGE, 1);
+    icon_draw(c, IC_REAR, cell_cx(0), TB_TOP + (SH-TB_TOP)/2, 26, CLR_DIM, 0); /* back */
+    fb_flush(c->fb);
+}
+
 int main(void) {
     signal(SIGINT, on_sig); signal(SIGTERM, on_sig); signal(SIGHUP, on_sig);
 
@@ -117,6 +144,8 @@ int main(void) {
 
     touch_t t = { -1, -1, 0 };
     int prev_down = 0, dragging = 0, last_fx = 0;
+    int mode = 0;                                /* 0 = live, 1 = browser */
+    int scroll = 0, bsy0 = 0, bscr0 = 0, bmoved = 0, bpress = 0;
 
     while (g_run) {
         bl_keepalive();
@@ -134,6 +163,35 @@ int main(void) {
         }
 
         if (tfd >= 0 && touch_poll(tfd, &t)) {
+          if (mode == 1) {                                 /* ---- browser ---- */
+            if (t.down && t.x >= 0 && t.y >= 0) {
+                int fx, fy; touch_to_fb(&t, fb.w, fb.h, &fx, &fy);
+                int sx, sy; cv_inv(&c, fx, fy, &sx, &sy);
+                if (!prev_down) {
+                    if (sy >= TB_TOP) bpress = 2;            /* toolbar -> back */
+                    else { bpress = 1; bsy0 = sy; bscr0 = scroll; bmoved = 0; }
+                } else if (bpress == 1) {
+                    int dy = sy - bsy0; if (dy > 6 || dy < -6) bmoved = 1;
+                    if (bmoved) {
+                        int maxs = browser_count()*ROWH - TB_TOP; if (maxs < 0) maxs = 0;
+                        scroll = bscr0 - dy;
+                        if (scroll < 0) scroll = 0; if (scroll > maxs) scroll = maxs;
+                        draw_browser(&c, scroll);
+                    }
+                }
+                prev_down = 1;
+            } else {
+                if (prev_down) {
+                    if (bpress == 2) { mode = 0; draw_ui(&c, view, rec_on, mic_on, pressed, reversing); }
+                    else if (bpress == 1 && !bmoved) {
+                        int row = (bsy0 + scroll) / ROWH;
+                        if (row >= 0 && row < browser_count())
+                            fprintf(stderr, ">> selected [%d] %s\n", row, browser_path(row));
+                    }
+                }
+                prev_down = 0; bpress = 0;
+            }
+          } else {                                         /* ---- live ---- */
             if (t.down && t.x >= 0 && t.y >= 0) {
                 int fx, fy; touch_to_fb(&t, fb.w, fb.h, &fx, &fy);
                 int sx, sy; cv_inv(&c, fx, fy, &sx, &sy);
@@ -167,10 +225,15 @@ int main(void) {
                             int p = bl_cycle();
                             if (p >= 0) store_set_int("brightness", p);
                             fprintf(stderr, ">> brightness %d%%\n", p); break; }
+                        case T_REPLAY:
+                            browser_scan(); mode = 1; scroll = 0;
+                            draw_browser(&c, scroll);
+                            fprintf(stderr, ">> browser: %d clips\n", browser_count());
+                            break;
                         case T_SET:
                             fprintf(stderr, ">> settings (todo)\n"); break;
                         }
-                        draw_ui(&c, view, rec_on, mic_on, pressed, reversing);
+                        if (mode == 0) draw_ui(&c, view, rec_on, mic_on, pressed, reversing);
                     } else {                               /* video area -> pan */
                         dragging = 1; last_fx = fx;
                     }
@@ -195,6 +258,7 @@ int main(void) {
                 }
                 prev_down = 1;
             } else { prev_down = 0; dragging = 0; }
+          }
         }
         usleep(16000);
     }
