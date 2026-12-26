@@ -29,6 +29,10 @@ int cardv_send(int code, const void *data, int len); /* send a command code; 0 o
  *   non-zoom: cycles 3 preview positions via 0xa1c / 0xa1d.
  */
 #define CARDV_PAN_Y      0x0a1e   /* rear-zoom vertical pan; data = ascii int */
-#define CARDV_PAN_A      0x0a1c
-#define CARDV_PAN_B      0x0a1d
+/* non-zoom (front/full) vertical preset codes — DO NOT USE.
+ * Confirmed on-device: sending 0xa1c/0xa1d locks cardv into a stuck front-zoom
+ * state and view-selection codes stop working until cardv restarts. Front
+ * vertical is calibration-only via Camera.Menu.Foffset (non-live). */
+#define CARDV_FY_UP_UNSAFE  0x0a1c
+#define CARDV_FY_DN_UNSAFE  0x0a1d
 #endif

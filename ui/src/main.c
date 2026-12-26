@@ -20,6 +20,7 @@
 #include "cardv.h"
 #include "gpio.h"
 #include "config.h"
+#include "store.h"
 #include <stdio.h>
 #include <string.h>
 #include <signal.h>
@@ -51,8 +52,6 @@ static const int t_icon[NT] = { IC_RECORD, IC_VIEW, IC_SNAP, IC_LOCK, IC_MIC, IC
 
 #define PAN_DEADZONE 5
 #define PAN_DIR      (-1)
-#define FOFF_STEP    18    /* finger px per Foffset step (front) */
-#define FOFF_UNIT    5     /* Foffset change per step */
 #define REV_DEBOUNCE 3
 
 static int SW, SH, TB_TOP, CELLW;
@@ -100,16 +99,24 @@ int main(void) {
     cardv_open();
     int gfd = gpio_open_input(GPIO_CARBACK);
 
-    int view = 0, rec_on = 0, pressed = -1;
-    int mic_on = config_get_int("SoundRecord", 1);   /* reflect the stored setting */
+    store_load();                                    /* our own settings file */
+    int pressed = -1;
+    int view   = store_get_int("view", 0);           /* restore selections */
+    int rec_on = store_get_int("recording", 0);
+    int mic_on = store_get_int("mic", 1);
+    if (view < 0 || view >= NVIEW) view = 0;
     int reversing = 0, rev_cnt = 0;
+
+    bl_set_pct(store_get_int("brightness", 100));    /* restore brightness */
+    config_set_int("SoundRecord", mic_on);           /* make cardv match our mic state */
     cardv_send(views[view].code, NULL, 0);
+    cardv_send(rec_on ? CARDV_REC_ON : CARDV_REC_OFF, NULL, 0);
     draw_ui(&c, view, rec_on, mic_on, pressed, reversing);
-    fprintf(stderr, "own-ui: toolbar ready (%dx%d screen).\n", SW, SH);
+    fprintf(stderr, "own-ui: toolbar ready (%dx%d), view=%s rec=%d mic=%d\n",
+            SW, SH, views[view].name, rec_on, mic_on);
 
     touch_t t = { -1, -1, 0 };
-    int prev_down = 0, dragging = 0, last_fx = 0, facc = 0;
-    int foffset = config_get_int("Foffset", 300);   /* front vertical offset */
+    int prev_down = 0, dragging = 0, last_fx = 0;
 
     while (g_run) {
         bl_keepalive();
@@ -138,10 +145,12 @@ int main(void) {
                         case T_REC:
                             rec_on = !rec_on;
                             cardv_send(rec_on ? CARDV_REC_ON : CARDV_REC_OFF, NULL, 0);
+                            store_set_int("recording", rec_on);
                             fprintf(stderr, ">> REC %s\n", rec_on ? "ON" : "OFF"); break;
                         case T_VIEW:
                             view = (view + 1) % NVIEW;
                             cardv_send(views[view].code, NULL, 0);
+                            store_set_int("view", view);
                             fprintf(stderr, ">> view: %s (%#x)\n", views[view].name, views[view].code); break;
                         case T_SNAP:
                             cardv_send(CARDV_CAPTURE, NULL, 0);
@@ -151,18 +160,19 @@ int main(void) {
                             fprintf(stderr, ">> lock (0x601)\n"); break;
                         case T_MIC:
                             mic_on = !mic_on;
-                            config_set_int("SoundRecord", mic_on);
-                            fprintf(stderr, ">> mic %s (Camera.Menu.SoundRecord=%d)\n",
-                                    mic_on ? "ON" : "OFF", mic_on); break;
+                            store_set_int("mic", mic_on);        /* our file = source of truth */
+                            config_set_int("SoundRecord", mic_on);/* + make cardv record audio */
+                            fprintf(stderr, ">> mic %s\n", mic_on ? "ON" : "OFF"); break;
                         case T_BRIGHT: {
                             int p = bl_cycle();
+                            if (p >= 0) store_set_int("brightness", p);
                             fprintf(stderr, ">> brightness %d%%\n", p); break; }
                         case T_SET:
                             fprintf(stderr, ">> settings (todo)\n"); break;
                         }
                         draw_ui(&c, view, rec_on, mic_on, pressed, reversing);
                     } else {                               /* video area -> pan */
-                        dragging = 1; last_fx = fx; facc = 0;
+                        dragging = 1; last_fx = fx;
                     }
                 } else if (dragging) {                     /* pan move */
                     int cont = views[view].cont || reversing;
@@ -175,20 +185,11 @@ int main(void) {
                             cardv_send(CARDV_PAN_Y, buf, n);
                             fprintf(stderr, ">> pan dy=%d (0xa1e) view=%s\n", d, views[view].name);
                         }
-                    } else if (view == B_FRONT) {       /* front: adjust Foffset */
-                        facc += fx - last_fx; last_fx = fx;
-                        while (facc >= FOFF_STEP || facc <= -FOFF_STEP) {
-                            int dir = facc > 0 ? 1 : -1;
-                            facc -= dir * FOFF_STEP;
-                            foffset += dir * PAN_DIR * FOFF_UNIT;
-                            if (foffset < 0) foffset = 0;
-                            if (foffset > 600) foffset = 600;
-                            config_set_int("Foffset", foffset);
-                            fprintf(stderr, ">> front Foffset=%d (applies at next clip/reboot)\n",
-                                    foffset);
-                        }
                     }
-                    /* both / rear-full: no vertical adjust */
+                    /* front / both / rear-full: no live vertical adjust. The
+                     * 0xa1c/0xa1d front-preset codes lock cardv into a stuck
+                     * front-zoom state (view codes then stop working), so front
+                     * vertical is calibration-only via Foffset (non-live). */
                 }
                 prev_down = 1;
             } else { prev_down = 0; dragging = 0; }

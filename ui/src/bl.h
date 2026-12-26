@@ -10,4 +10,5 @@
 void bl_init(void);        /* snapshot the current (on) brightness */
 void bl_keepalive(void);   /* re-enable the backlight if it was turned off */
 int  bl_cycle(void);       /* step brightness through preset levels; returns % or -1 */
+int  bl_set_pct(int pct);  /* set a specific brightness % (restore saved); returns % or -1 */
 #endif
