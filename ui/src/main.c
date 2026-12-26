@@ -57,8 +57,10 @@ static const int t_icon[NT] = { IC_RECORD, IC_VIEW, IC_SNAP, IC_LOCK, IC_MIC, IC
 #define REV_DEBOUNCE 3
 
 static int SW, SH, TB_TOP, CELLW;
+#define SAFE_X 44          /* rounded screen clips the corners — keep content in */
 
-static int cell_cx(int i) { return CELLW / 2 + i * CELLW; }
+static int cell_cx(int i) { return SAFE_X + CELLW / 2 + i * CELLW; }
+static int cell_hit(int sx) { int i = (sx - SAFE_X) / CELLW; return i < 0 ? 0 : i >= NT ? NT-1 : i; }
 
 static void draw_ui(canvas_t *c, int view, int rec_on, int mic_on,
                     int pressed, int reversing) {
@@ -99,13 +101,13 @@ static void draw_browser(canvas_t *c, int scroll) {
         if (y + ROWH <= 0 || y >= listh) continue;         /* off-screen */
         if (i & 1) cv_rect(c, 0, y, SW, ROWH, ARGB(255,24,26,30));
         uint32_t tc = browser_locked(i) ? CLR_YELLOW : ARGB(255,235,235,235);
-        if (browser_locked(i)) icon_draw(c, IC_LOCK, 34, y + ROWH/2, 16, CLR_YELLOW, 0);
-        seg_text(c, 64, y + (ROWH-34)/2, 34, browser_label(i), tc);
-        icon_draw(c, IC_PLAY, SW - 44, y + ROWH/2, 16, CLR_DIM, 0);
-        cv_rect(c, 0, y + ROWH - 1, SW, 1, ARGB(255,40,44,50));
+        if (browser_locked(i)) icon_draw(c, IC_LOCK, SAFE_X + 2, y + ROWH/2, 16, CLR_YELLOW, 0);
+        seg_text(c, SAFE_X + 34, y + (ROWH-34)/2, 34, browser_label(i), tc);
+        icon_draw(c, IC_PLAY, SW - SAFE_X - 10, y + ROWH/2, 16, CLR_DIM, 0);
+        cv_rect(c, SAFE_X, y + ROWH - 1, SW - 2*SAFE_X, 1, ARGB(255,40,44,50));
     }
     if (n == 0)                                            /* empty: show dashes */
-        seg_text(c, 64, (listh-34)/2, 34, "---- --:--:--", CLR_DIM);
+        seg_text(c, SAFE_X + 34, (listh-34)/2, 34, "---- --:--:--", CLR_DIM);
     /* bottom bar: back (left) + count */
     cv_rect(c, 0, TB_TOP, SW, SH - TB_TOP, CLR_BAR);
     icon_draw(c, IC_PLAY, cell_cx(T_REPLAY), TB_TOP + (SH-TB_TOP)/2, 28, CLR_ORANGE, 1);
@@ -119,7 +121,7 @@ int main(void) {
     fb_t fb;
     if (fb_open(&fb, "/dev/fb0") != 0) return 1;
     canvas_t c; cv_init(&c, &fb);
-    SW = c.sw; SH = c.sh; TB_TOP = SH - 92; CELLW = SW / NT;
+    SW = c.sw; SH = c.sh; TB_TOP = SH - 92; CELLW = (SW - 2*SAFE_X) / NT;
 
     bl_init();
     int tfd = touch_open(NULL);
@@ -197,7 +199,7 @@ int main(void) {
                 int sx, sy; cv_inv(&c, fx, fy, &sx, &sy);
                 if (!prev_down) {                          /* press edge */
                     if (sy >= TB_TOP) {                    /* toolbar */
-                        int i = sx / CELLW; if (i >= NT) i = NT - 1; if (i < 0) i = 0;
+                        int i = cell_hit(sx);
                         dragging = 0; pressed = i;
                         switch (i) {
                         case T_REC:
