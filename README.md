@@ -8,21 +8,31 @@ application without reflashing.
 > only findings and my own tooling. Firmware images come from the vendor:
 > <https://wolfbox.com/pages/firmware> (G850 Pro: `G850pro_20241114G`).
 
-**New here? Start with [`docs/reverse-engineering.md`](docs/reverse-engineering.md)** —
-the single consolidated reference (platform, root, IPC code table, display/touch,
-camera/view model, reverse detection, parkline geometry, key addresses, open
-questions). This README covers platform + root + dev workflow; the sub-docs go
-deep on each area.
+**New here? Start with [`docs/HANDOFF.md`](docs/HANDOFF.md)** — the big picture,
+the key architecture lesson (cardv vs euiapp — who owns what), what works, the
+parkline outcome, build/deploy, gotchas and open paths. Then
+[`docs/reverse-engineering.md`](docs/reverse-engineering.md) is the deep reference
+(IPC code table, display/touch, camera/view model, key addresses).
+
+### What works (own UI, built glibc-dynamic, runs from `/tmp`)
+Framebuffer + touch · centered auto-hiding icon toolbar (safe-area for the rounded
+screen) · view switch · rear-zoom vertical pan · **front vertical** (`0xa1c` signed) ·
+record / snapshot / lock · reverse auto-detect (GPIO47) · **brightness** (inverted
+PWM, never blanks) · **mic** · **own settings file** `/customer/wolfbox/ui.ini` ·
+**file browser** (lists SD clips; playback not yet). Details + what does NOT work in
+`docs/HANDOFF.md`.
 
 ### Repository map
 | Path | What |
 |---|---|
-| `docs/reverse-engineering.md` | **master RE reference** (read this first) |
+| `docs/HANDOFF.md` | **start here** — overview, what works, lessons, how to continue |
+| `docs/reverse-engineering.md` | master RE reference (IPC codes, addresses, geometry) |
 | `docs/*.md` | deep-dive notes per area (firmware, parkline bug, own-UI interfaces, **playback & file management**, **settings/config**, …) |
-| `ui/` | from-scratch replacement UI (musl static `euiapp`): fb, touch, backlight, cardv IPC, icon toolbar, view switching, vertical pan, record/photo/lock, GPIO47 auto-reverse |
-| `tools/` | dev loop — run a build from `/tmp` (`RunAndWatch.sh`, `UploadAndTry.sh`, `wifi-run.sh`, `restore.sh`) |
-| `parkline-fix/` | binary-patch tooling to fix the stock reverse guide lines (version-tolerant; extracts euiapp from the `.bin`), + its investigation |
-| `STATUS.md` | short what-works / what-doesn't list |
+| `ui/` | from-scratch UI (now **glibc-dynamic**, built with Zig — `ui/build-glibc.sh`): fb, touch, backlight, cardv IPC, toolbar, view switch, pan, front-Y, record/photo/lock, GPIO47 reverse, own config, file browser |
+| `lib/` | link-time vendor libs (libDCF, libmi_*, libav*) for the glibc build; runtime uses the device's own `/lib` |
+| `tools/` | dev loop — run a build from `/tmp` (`deploy-ownui.sh`, `RunAndWatch.sh`, `UploadAndTry.sh`, `wifi-run.sh`, `restore.sh`) |
+| `parkline-fix/` | binary-patch tooling for the stock reverse guide lines (version-tolerant; extracts euiapp from the `.bin`), + its investigation |
+| `STATUS.md` | detailed what-works / what-doesn't checklist |
 
 ## Hardware / platform
 

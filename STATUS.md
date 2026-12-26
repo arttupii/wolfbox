@@ -1,5 +1,9 @@
 # WOLFBOX G850 Pro — custom firmware/UI status
 
+> **Continuing this project? Read [`docs/HANDOFF.md`](docs/HANDOFF.md) first** —
+> it has the big picture, the key architecture lesson (who owns what), the parkline
+> outcome, build/deploy, gotchas, and open paths. This file is the detailed checklist.
+
 Snapshot of what is reverse-engineered, what runs, and what is still open.
 Everything below runs from **/tmp** (original binaries untouched, fully reversible):
 kill the stock program, copy ours to /tmp, run it. See `tools/`.
@@ -9,7 +13,7 @@ kill the stock program, copy ours to /tmp, run it. See `tools/`.
 - SD upgrade image unencrypted/unsigned.
 - **Root access**: UART console (no password), telnet (`busybox telnetd`, **root password empty**), GoAhead CGI (unauth, runs as root).
 - Persistence: rootfs = volatile initramfs; UBI volumes `/config`, `/customer`, `/oneed_cust` persist. Boot hooks: `/customer/wifi/rcInsDriver.sh`, `/oneed_cust/sensor_insmod.sh`.
-- Toolchain: static musl cross (`arm-unknown-linux-musleabihf-`); glibc toolchains target kernel 5.10 and fail on 4.9 ("kernel too old").
+- Toolchain: **Zig** cross-compiles to the device's exact glibc 2.30 (`zig cc -target arm-linux-gnueabihf.2.30`), off-device, no vendor SDK — see `docs/HANDOFF.md`. (Earlier "glibc toolchains fail — kernel too old" was the toolchain's 5.10 minimum, not the device; Zig sidesteps it. The old musl static path still works too.)
 
 ## What WORKS
 | Area | Detail |
@@ -31,8 +35,7 @@ kill the stock program, copy ours to /tmp, run it. See `tools/`.
 ## What does NOT work yet / known issues
 | Item | State |
 |---|---|
-| **Front vertical offset** | Front crop is `Camera.Menu.Foffset`; `0xa1e` does NOT move the front. The non-zoom `%3` probe (`0xa1c`/`0xa1d`) **destabilised cardv (stuck on front camera)** and was removed. Front needs the Foffset **menu-setting route** (TODO). |
-| **Parklines (reverse guides)** | Original bug root-caused: `EBackline::ToScreen`→`app_coord_toScreen` scales `(model*scale)>>11` with **no vertical offset**; euiapp never sees cardv's crop-Y. `BackCaroffset` is **dead code**. Correct lines not yet drawn in our UI (M4). |
+| **Parklines (reverse guides)** | **Two drawers** (see HANDOFF): full-reverse lines = euiapp `EBackline` (fixable via the `screenOriginY_Rcw` code-cave patch, `parkline-fix/`); zoom-reverse lines = **cardv** MI_RGN `DrawLine` (cardv stripped+PIC → big, `BackCaroffset` has no effect). Zoom not reasonably fixable → **reported to WOLFBOX** for a firmware fix. |
 | Mic button | **Wired** — toggles `Camera.Menu.SoundRecord` via nvconf (applies next clip/reboot) |
 | Brightness button | **Wired** — PWM `pwm3/duty_cycle`, **INVERTED** (low duty = bright); ping-pong 100/75/50/30% (live). Floored at 30% so it never blanks the screen |
 | Front vertical | **Working.** Front-view drag sends `0xa1c` with a signed ASCII "%d" delta (same transport as `0xa1e`). Earlier lock was an empty payload; `0xa1d` is inert and unused; direction = data sign |
