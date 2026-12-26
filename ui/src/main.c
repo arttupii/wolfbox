@@ -43,6 +43,7 @@ static view_t views[] = {
     { CARDV_VIEW_3,  1, CLR_RED,    "rear-zoom" }, /* 0xa03, continuous pan */
 };
 #define NVIEW ((int)(sizeof(views)/sizeof(views[0])))
+enum { B_FRONT, B_BOTH, B_RFULL, B_RZOOM };   /* view indices */
 
 /* toolbar buttons */
 enum { T_REC, T_VIEW, T_SNAP, T_LOCK, T_MIC, T_BRIGHT, T_SET, NT };
@@ -50,6 +51,8 @@ static const int t_icon[NT] = { IC_RECORD, IC_VIEW, IC_SNAP, IC_LOCK, IC_MIC, IC
 
 #define PAN_DEADZONE 5
 #define PAN_DIR      (-1)
+#define FOFF_STEP    18    /* finger px per Foffset step (front) */
+#define FOFF_UNIT    5     /* Foffset change per step */
 #define REV_DEBOUNCE 3
 
 static int SW, SH, TB_TOP, CELLW;
@@ -105,7 +108,8 @@ int main(void) {
     fprintf(stderr, "own-ui: toolbar ready (%dx%d screen).\n", SW, SH);
 
     touch_t t = { -1, -1, 0 };
-    int prev_down = 0, dragging = 0, last_fx = 0;
+    int prev_down = 0, dragging = 0, last_fx = 0, facc = 0;
+    int foffset = config_get_int("Foffset", 300);   /* front vertical offset */
 
     while (g_run) {
         bl_keepalive();
@@ -158,7 +162,7 @@ int main(void) {
                         }
                         draw_ui(&c, view, rec_on, mic_on, pressed, reversing);
                     } else {                               /* video area -> pan */
-                        dragging = 1; last_fx = fx;
+                        dragging = 1; last_fx = fx; facc = 0;
                     }
                 } else if (dragging) {                     /* pan move */
                     int cont = views[view].cont || reversing;
@@ -171,10 +175,20 @@ int main(void) {
                             cardv_send(CARDV_PAN_Y, buf, n);
                             fprintf(stderr, ">> pan dy=%d (0xa1e) view=%s\n", d, views[view].name);
                         }
+                    } else if (view == B_FRONT) {       /* front: adjust Foffset */
+                        facc += fx - last_fx; last_fx = fx;
+                        while (facc >= FOFF_STEP || facc <= -FOFF_STEP) {
+                            int dir = facc > 0 ? 1 : -1;
+                            facc -= dir * FOFF_STEP;
+                            foffset += dir * PAN_DIR * FOFF_UNIT;
+                            if (foffset < 0) foffset = 0;
+                            if (foffset > 600) foffset = 600;
+                            config_set_int("Foffset", foffset);
+                            fprintf(stderr, ">> front Foffset=%d (applies at next clip/reboot)\n",
+                                    foffset);
+                        }
                     }
-                    /* front / both / rear-full: no live pan. The %3 codes
-                     * (0xa1c/0xa1d) destabilised cardv (stuck on front), so
-                     * front vertical will go through the Foffset menu route. */
+                    /* both / rear-full: no vertical adjust */
                 }
                 prev_down = 1;
             } else { prev_down = 0; dragging = 0; }
