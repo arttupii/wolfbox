@@ -174,22 +174,24 @@ int main(void) {
                     } else {                               /* video area -> pan */
                         dragging = 1; last_fx = fx;
                     }
-                } else if (dragging) {                     /* pan move */
-                    int cont = views[view].cont || reversing;
-                    if (cont) {
-                        int dy = fx - last_fx;
-                        if (dy > PAN_DEADZONE || dy < -PAN_DEADZONE) {
-                            last_fx = fx;
-                            int d = dy * PAN_DIR;
-                            char buf[16]; int n = snprintf(buf, sizeof buf, "%d", d);
-                            cardv_send(CARDV_PAN_Y, buf, n);
-                            fprintf(stderr, ">> pan dy=%d (0xa1e) view=%s\n", d, views[view].name);
+                } else if (dragging) {                     /* vertical drag */
+                    int dy = fx - last_fx;
+                    if (dy > PAN_DEADZONE || dy < -PAN_DEADZONE) {
+                        last_fx = fx;
+                        int d = dy * PAN_DIR;
+                        char buf[16]; int n = snprintf(buf, sizeof buf, "%d", d);
+                        if (views[view].cont || reversing) {   /* rear-zoom pan */
+                            cardv_send(CARDV_PAN_Y, buf, n);   /* 0xa1e */
+                            fprintf(stderr, ">> pan dy=%d (0xa1e) %s\n", d, views[view].name);
+                        } else if (view == B_FRONT) {          /* front vertical */
+                            /* stock sends 0xa1c/0xa1d WITH an ascii "%d" payload
+                             * (same as 0xa1e); empty payload locks cardv. */
+                            int code = (d >= 0) ? CARDV_FY_UP : CARDV_FY_DN;
+                            cardv_send(code, buf, n);
+                            fprintf(stderr, ">> front-Y d=%d (%#x)\n", d, code);
                         }
+                        /* both / rear-full: no vertical adjust */
                     }
-                    /* front / both / rear-full: no live vertical adjust. The
-                     * 0xa1c/0xa1d front-preset codes lock cardv into a stuck
-                     * front-zoom state (view codes then stop working), so front
-                     * vertical is calibration-only via Foffset (non-live). */
                 }
                 prev_down = 1;
             } else { prev_down = 0; dragging = 0; }

@@ -29,10 +29,11 @@ int cardv_send(int code, const void *data, int len); /* send a command code; 0 o
  *   non-zoom: cycles 3 preview positions via 0xa1c / 0xa1d.
  */
 #define CARDV_PAN_Y      0x0a1e   /* rear-zoom vertical pan; data = ascii int */
-/* non-zoom (front/full) vertical preset codes — DO NOT USE.
- * Confirmed on-device: sending 0xa1c/0xa1d locks cardv into a stuck front-zoom
- * state and view-selection codes stop working until cardv restarts. Front
- * vertical is calibration-only via Camera.Menu.Foffset (non-live). */
-#define CARDV_FY_UP_UNSAFE  0x0a1c
-#define CARDV_FY_DN_UNSAFE  0x0a1d
+/* non-zoom (front/full) vertical. Reversed from euiapp app_pip_tpmoveY @0x57c14:
+ * stock sends these with an ASCII "%d" data payload (sprintf+strlen+send) — the
+ * SAME transport as 0xa1e. Sending them with an EMPTY payload makes cardv atoi()
+ * garbage and lock into a stuck front-zoom (that was our earlier bug). Always
+ * send an ASCII decimal payload, exactly like CARDV_PAN_Y. */
+#define CARDV_FY_UP      0x0a1c   /* front/full vertical, data = ascii int */
+#define CARDV_FY_DN      0x0a1d   /* front/full vertical, data = ascii int */
 #endif
