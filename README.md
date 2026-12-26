@@ -10,7 +10,9 @@ application without reflashing.
 
 > ⚠️ **Warning for the next person:** making this work may cost you your night's
 > sleep — no on-device debugger, every change is a build-deploy-squint cycle, and
-> the camera *will* freeze on the front view at 2 a.m. Proceed anyway. 🔧
+> the camera *will* freeze on the front view at 2 a.m. Side effects of the ensuing
+> sleep deprivation include seeing pink elephants 🐘 (if they offer MI_DISP tips,
+> take notes). Proceed anyway. 🔧
 
 **New here? Start with [`docs/HANDOFF.md`](docs/HANDOFF.md)** — the big picture,
 the key architecture lesson (cardv vs euiapp — who owns what), what works, the

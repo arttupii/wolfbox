@@ -6,7 +6,9 @@ owned hardware; no vendor binaries redistributed.
 
 > ⚠️ **Warning:** getting any of this to actually work may cost you your night's
 > sleep. There is no on-device debugger, every change is a build-deploy-squint
-> cycle, and the camera will happily freeze on the front view at 2 a.m. You have
+> cycle, and the camera will happily freeze on the front view at 2 a.m. Prolonged
+> sleep deprivation may cause you to see pink elephants 🐘 — if they start
+> suggesting MI_DISP port configs, write them down, they're usually right. You have
 > been warned. Proceed anyway. 🔧
 
 This is the narrative + the hard-won lessons. For the deep reference use
