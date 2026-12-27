@@ -14,7 +14,8 @@ owned hardware; no vendor binaries redistributed.
 This is the narrative + the hard-won lessons. For the deep reference use
 [`reverse-engineering.md`](reverse-engineering.md); for the parkline saga
 [`../parkline-fix/investigation.md`](../parkline-fix/investigation.md); for
-playback [`playback-and-files.md`](playback-and-files.md).
+playback [`playback-and-files.md`](playback-and-files.md); for the ACC/power model
+and the reverse-view startup delay [`acc-power-boot.md`](acc-power-boot.md).
 
 ---
 
@@ -167,6 +168,13 @@ Revert = reboot, or run the stock euiapp again. Root: telnet, **empty** root pas
    uncertain* (stripped/PIC).
 5. **Full own firmware** — only realistic with the SigmaStar SSC8838 SDK (headers,
    sensor driver, IQ tuning). Without it, the cardv/ISP layer is a blind rewrite.
+6. **Reverse-view startup delay** — on engine start (ACC-in) cardv does a software
+   `reboot` (confirmed: `g_system_restart_flag`, `system("sleep 1 && reboot &")`,
+   "ACC IN"/"Don't power off!"), probably to reconfigure resolution. The device is
+   otherwise alive on B+ when ACC is low (reverse works parked). Suppressing the
+   reboot *might* cut the delay but may break the driving-mode resolution — trigger
+   is behind the stripped/PIC wall. *Medium, needs on-device `strace`.* See
+   [`acc-power-boot.md`](acc-power-boot.md).
 
 If you're the next one: read the ownership table first, then pick from this list by
 appetite. Good luck. 🔧
