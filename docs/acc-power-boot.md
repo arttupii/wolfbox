@@ -82,11 +82,31 @@ triggered power-on.
 | **Suppress the ACC-in reboot** (NOP `g_system_restart_flag` / the `system("…reboot…")`) | Firmware-driven, so possible in principle. **Caveat:** the reboot likely performs a needed resolution/mode reconfigure; skipping it may leave the wrong record resolution or break recording. Not free, needs testing. |
 | **Boot-time optimization** | Shave the cold boot: drop `sleep 2`, trim/reorder `demo.sh`, bring a minimal rear-camera path (sensor+VIF+DISP) up first and show reverse before the full stack. Reduces, doesn't eliminate. Blocked by the volatile-rootfs persistence issue. |
 
-## Open for a continuer
-The exact reboot **trigger/call site is behind the same wall as the parkline**:
-`cardv` is stripped (no symtab) and `-fPIC` (ET_EXEC but string/data refs go through
-a base register), so the `system("sleep 1 && reboot &")` call site and the
-`g_system_restart_flag` condition don't resolve by static xref. To find it: either
-GOT/base-aware disassembly, or on-device tracing (`strace -f` the cardv process
-across an ACC-in event to catch the `system`/`reboot`), then NOP the trigger and
-test whether driving-mode recording still gets the right resolution.
+## Confirmed: the reset fires purely on the ACC rising edge
+Owner observation: merely bringing ACC high triggers the reset, every time. The
+`sleep 1 && reboot &` (a 1-second-delayed *software* reboot) fits a deliberate
+firmware action, not a hardware brownout (a hardware reset wouldn't need a timed
+`reboot` command). Still to prove firmware vs hardware definitively: block the
+reboot and see if the reset goes away.
+
+## Open for a continuer — tracing/blocking without strace
+There is **no strace/gdb/ltrace/perf on the device** (`/bin` = busybox + fwfs only;
+BusyBox 1.20.2 has no strace applet), and `reboot` can't be shimmed via PATH
+(no `reboot`/`sh` symlinks → busybox runs applets as a **standalone shell**, PATH
+ignored). The exact call site is also behind the parkline wall (`cardv` stripped +
+`-fPIC`, string/data refs via a base register → no static xref).
+
+Route that works: a small **ptrace** tool (`tools/acc_watch`, built with Zig like
+everything else). It SEIZEs `cardv`, follows fork/exec down to the `sh`→`reboot`
+grandchild, and watches the ARM **`reboot` syscall (`__NR_reboot` = 88)** plus
+`execve`. It logs who fires it (confirming the trigger regardless of how `reboot`
+resolves), and with `--block` cancels **only the RESTART** (`reboot(RB_AUTOBOOT)`,
+the ACC-on reset) while leaving the ACC-off shutdown (`reboot(RB_POWER_OFF)`) alone —
+power-down on ACC-off is wanted and keeps working. If blocking removes the ACC-on
+reset, it's firmware (patchable); if the device still resets, it's hardware (power
+circuit pulls reset on the ACC rising edge). Note the owner is fine with a reset
+when ACC goes *down*; only the ACC-*up* restart is the problem.
+
+Usage: `acc_watch` (log only) / `acc_watch --block` (block the restart) / optional
+pid arg. Build with Zig, deploy to `/tmp` and run as root (needs ptrace). Source:
+`../tools/acc_watch.c`.
