@@ -150,6 +150,16 @@ Revert = reboot, or run the stock euiapp again. Root: telnet, **empty** root pas
   `libavutil/avconfig.h`. MI_* has no public headers — reconstruct from disasm.
 - **nvconf settings** (`Camera.Menu.*`) are mostly applied at stream/view (re)start,
   **not live** — so a value change needs a reboot or view re-enter to show.
+- **"V01" and "V02" are HARDWARE variants, not sequential firmware.** The G850 Pro
+  ships as V01 and V02 hardware, each with its own firmware line (V01:
+  `G850pro_1.2.2_20260708`; V02: `G850Pro_V2.1.1_20261221`). **This unit is V01
+  hardware**, and all RE here is on the V01 line. Flashing the V02 firmware onto a
+  V01 unit **breaks the cameras and Wi-Fi** (the firmware addresses hardware the
+  unit doesn't have: no camera image, "no cameras", Wi-Fi won't start, garbled
+  Wi-Fi screen); rolling back to V01 fully restores it. Confirmed by the vendor.
+  **Do NOT flash V02 on a V01 unit.** The vendor's download page lists both lines
+  together as "V01/V02" with the newer-looking V02 date + changelog, which reads
+  like an upgrade — it isn't.
 
 ---
 
