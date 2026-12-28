@@ -186,6 +186,7 @@ static int cli(int argc, char **argv) {
         "                  zoom setref]\n"
         "       backlines           (no args) run the overlay daemon\n"
         "       backlines test      draw zoom set continuously (bench, Ctrl-C to stop)\n"
+        "       backlines poll      print live BackCaroffset + effective yoff (Ctrl-C to stop)\n"
         "  zoom tracking: lines follow Camera.Menu.BackCaroffset (the zoom vertical\n"
         "  position). calibrate: position zoom, 'zoom setref', then 'zoom yoff <n>' to\n"
         "  align; pan and tune 'zoom gain <n>' (signed milli-px/unit) until they track.\n");
@@ -255,8 +256,27 @@ static int run_test(void) {
     return 0;
 }
 
+/* print the live zoom offset until Ctrl-C — a readout for calibrating gain */
+static int run_poll(void) {
+    signal(SIGINT, on_sig); signal(SIGTERM, on_sig);
+    fprintf(stderr,"backlines: poll — Ctrl-C to stop\n");
+    while (!g_stop) {
+        cfg_t c; cfg_load(&c);
+        int bco = config_get_int("BackCaroffset", c.zoom.ref);
+        int eff = c.zoom.track ? c.zoom.yoff + (bco - c.zoom.ref) * c.zoom.gain / 1000
+                               : c.zoom.yoff;
+        printf("BackCaroffset=%-6d  ref=%-6d gain=%-6d  effective zoom yoff=%-6d   \r",
+               bco, c.zoom.ref, c.zoom.gain, eff);
+        fflush(stdout);
+        usleep(200000);
+    }
+    printf("\n");
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1],"test")) return run_test();
+    if (argc > 1 && !strcmp(argv[1],"poll")) return run_poll();
     if (argc > 1) return cli(argc, argv);
 
     fb_t fb; canvas_t cv;
