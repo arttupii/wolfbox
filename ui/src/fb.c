@@ -75,7 +75,7 @@ static inline uint32_t pack(const fb_t *fb, uint32_t argb) {
 
 void fb_put(fb_t *fb, int x, int y, uint32_t argb) {
     if (!fb->mem || x < 0 || y < 0 || (uint32_t)x >= fb->w || (uint32_t)y >= fb->h) return;
-    uint8_t *p = fb->mem + (uint32_t)y * fb->stride_bytes + (uint32_t)x * fb->bypp;
+    uint8_t *p = fb->mem + ((uint32_t)y + fb->draw_ybase) * fb->stride_bytes + (uint32_t)x * fb->bypp;
     uint32_t v = pack(fb, argb);
     if (fb->bypp == 4)      *(uint32_t *)p = v;
     else if (fb->bypp == 2) *(uint16_t *)p = (uint16_t)v;

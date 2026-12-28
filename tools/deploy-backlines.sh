@@ -35,12 +35,17 @@ case "${1:-}" in
   "" )    ACTION="deploy" ;;
   *)      LOCAL="$1"; EXPLICIT=1 ;;     # explicit path
 esac
-if [ ! -f "$LOCAL" ]; then
-  if [ "$EXPLICIT" = 1 ]; then
-    echo "ERROR: '$LOCAL' not found (pass test|daemon, a binary path, or nothing)"; exit 1
+if [ "$EXPLICIT" = 0 ]; then
+  # rebuild when missing OR any source is newer than the binary (avoids shipping
+  # a stale build after a git pull)
+  NEWEST_SRC="$(ls -t "$ROOT/backlines/backlines.c" "$ROOT/backlines/build.sh" \
+                   "$ROOT"/ui/src/*.c "$ROOT"/ui/src/*.h 2>/dev/null | head -1)"
+  if [ ! -f "$LOCAL" ] || { [ -n "$NEWEST_SRC" ] && [ "$NEWEST_SRC" -nt "$LOCAL" ]; }; then
+    echo ">> building with Zig (source newer than binary or binary missing)"
+    ZIG="${ZIG:-}" sh "$ROOT/backlines/build.sh"
   fi
-  echo ">> $LOCAL not found — building with Zig (backlines/build.sh)"
-  ZIG="${ZIG:-}" sh "$ROOT/backlines/build.sh"
+elif [ ! -f "$LOCAL" ]; then
+  echo "ERROR: '$LOCAL' not found (pass test|daemon, a binary path, or nothing)"; exit 1
 fi
 [ -f "$LOCAL" ] || { echo "ERROR: no binary to deploy ($LOCAL)"; exit 1; }
 echo ">> binary: $LOCAL ($(du -h "$LOCAL" | cut -f1)), action: $ACTION"

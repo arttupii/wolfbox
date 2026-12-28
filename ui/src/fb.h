@@ -19,8 +19,15 @@ typedef struct {
     uint32_t  bypp;            /* bytes per pixel (2 or 4) */
     uint32_t  stride_bytes;    /* bytes per row */
     uint32_t  size_bytes;      /* mapped size (whole virtual area) */
+    uint32_t  draw_ybase;      /* rows added to y when addressing memory (buffer select) */
     fb_field_t r, g, b, a;     /* native channel offsets/lengths */
 } fb_t;
+
+/* number of stacked buffers in the virtual area (1 = single-buffered) */
+static inline uint32_t fb_nbuf(const fb_t *fb) {
+    uint32_t n = fb->h ? fb->h_virtual / fb->h : 1;
+    return n < 1 ? 1 : n;
+}
 
 /* ARGB8888 colour literals */
 #define ARGB(A,R,G,B) ((uint32_t)(((uint32_t)(A)<<24)|((uint32_t)(R)<<16)|((uint32_t)(G)<<8)|(uint32_t)(B)))

@@ -148,6 +148,21 @@ static const set_t *pick(const cfg_t *c, int *is_zoom) {
 static volatile sig_atomic_t g_stop = 0;
 static void on_sig(int s){ (void)s; g_stop = 1; }
 
+/* Draw/erase into EVERY buffer of the virtual fb, so whichever page euiapp pans
+ * to shows our lines. We do NOT pan or clear the whole screen each frame: euiapp
+ * owns the compositor/pan, and a per-frame full clear is what made it flicker.
+ * The full clear happens only on a state change (start / stop / zoom / reload). */
+static void draw_all(fb_t *fb, canvas_t *cv, const set_t *s) {
+    uint32_t nb = fb_nbuf(fb);
+    for (uint32_t b = 0; b < nb; b++) { fb->draw_ybase = b * fb->h; draw_set(cv, s); }
+    fb->draw_ybase = 0;
+}
+static void clear_all(fb_t *fb) {
+    uint32_t nb = fb_nbuf(fb);
+    for (uint32_t b = 0; b < nb; b++) { fb->draw_ybase = b * fb->h; fb_clear(fb, CLR_TRANSPARENT); }
+    fb->draw_ybase = 0;
+}
+
 /* bench test: draw the ZOOM set continuously, ignoring GPIO/BacklineStatus, so
  * the overlay can be seen and calibrated without engaging reverse. Redraws every
  * 66 ms so it survives euiapp repainting fb0. Ctrl-C clears and exits. */
@@ -157,15 +172,16 @@ static int run_test(void) {
     cv_init(&cv, &fb);
     signal(SIGINT, on_sig); signal(SIGTERM, on_sig);
     long mt = cfg_mtime(); cfg_t c; cfg_load(&c);
-    fprintf(stderr,"backlines: TEST mode — drawing zoom set, Ctrl-C to stop\n");
+    fprintf(stderr,"backlines: TEST mode (nbuf=%u) — drawing zoom set, Ctrl-C to stop\n",
+            fb_nbuf(&fb));
+    clear_all(&fb);                                  /* start clean */
     while (!g_stop) {
-        long m = cfg_mtime(); if (m != mt) { mt = m; cfg_load(&c); }
-        fb_clear(&fb, CLR_TRANSPARENT);
-        draw_set(&cv, &c.zoom);
-        fb_flush(&fb);
-        usleep(66000);
+        long m = cfg_mtime();
+        if (m != mt) { mt = m; cfg_load(&c); clear_all(&fb); }   /* erase old geometry once */
+        draw_all(&fb, &cv, &c.zoom);                 /* redraw on top, no full clear */
+        usleep(20000);                               /* ~50 fps */
     }
-    fb_clear(&fb, CLR_TRANSPARENT); fb_flush(&fb);
+    clear_all(&fb);
     fprintf(stderr,"backlines: test stopped, cleared\n");
     return 0;
 }
@@ -183,28 +199,27 @@ int main(int argc, char **argv) {
     cfg_t c; cfg_load(&c);
     long mt = cfg_mtime();
     int drawing = 0, last_zoom = -1;
-    fprintf(stderr,"backlines: overlay running. reverse=GPIO%d, cfg=%s\n", GPIO_CARBACK, CFG_FILE);
+    fprintf(stderr,"backlines: overlay running (nbuf=%u). reverse=GPIO%d, cfg=%s\n",
+            fb_nbuf(&fb), GPIO_CARBACK, CFG_FILE);
 
     for (;;) {
         long m = cfg_mtime();
-        if (m != mt) { mt = m; cfg_load(&c); last_zoom = -1; }   /* live reload */
+        if (m != mt) { mt = m; cfg_load(&c); if (drawing) clear_all(&fb); last_zoom = -1; }
 
         int rev = (g >= 0) && (gpio_read(g) == 0);               /* active-low */
         int zoom = 0; const set_t *s = rev ? pick(&c, &zoom) : NULL;
         if (s) {
-            fb_clear(&fb, CLR_TRANSPARENT);
-            draw_set(&cv, s);
-            fb_flush(&fb);
-            if (zoom != last_zoom) {
+            if (!drawing || zoom != last_zoom) {                 /* state change: erase once */
+                clear_all(&fb);
                 fprintf(stderr,"backlines: drawing %s set\n", zoom?"zoom":"full");
                 last_zoom = zoom;
             }
+            draw_all(&fb, &cv, s);                               /* redraw on top, no clear */
             drawing = 1;
         } else if (drawing) {
-            fb_clear(&fb, CLR_TRANSPARENT);                      /* remove ours once */
-            fb_flush(&fb);
+            clear_all(&fb);                                      /* reverse ended / full view */
             drawing = 0; last_zoom = -1;
         }
-        usleep(66000);                                          /* ~15 fps */
+        usleep(20000);                                          /* ~50 fps */
     }
 }
