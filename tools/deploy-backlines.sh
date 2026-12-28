@@ -23,16 +23,22 @@ HTTP_PORT="${HTTP_PORT:-8099}"
 TMP="/tmp/backlines"
 LDPATH="/lib"
 
-# 1) action + binary
+# 1) action + binary.  NOTE: don't append shell comments after the command in zsh
+# (macOS default) — zsh doesn't treat '#' as a comment interactively, so it lands
+# in $1. Pass only a real action (test|daemon) or a binary path, or nothing.
 ACTION="deploy"
 LOCAL="$ROOT/backlines/backlines"
+EXPLICIT=0
 case "${1:-}" in
   test)   ACTION="test" ;;
   daemon) ACTION="daemon" ;;
   "" )    ACTION="deploy" ;;
-  *)      LOCAL="$1" ;;     # explicit path
+  *)      LOCAL="$1"; EXPLICIT=1 ;;     # explicit path
 esac
 if [ ! -f "$LOCAL" ]; then
+  if [ "$EXPLICIT" = 1 ]; then
+    echo "ERROR: '$LOCAL' not found (pass test|daemon, a binary path, or nothing)"; exit 1
+  fi
   echo ">> $LOCAL not found — building with Zig (backlines/build.sh)"
   ZIG="${ZIG:-}" sh "$ROOT/backlines/build.sh"
 fi
