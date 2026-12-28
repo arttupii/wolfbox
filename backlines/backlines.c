@@ -157,9 +157,14 @@ static void draw_all(fb_t *fb, canvas_t *cv, const set_t *s) {
     for (uint32_t b = 0; b < nb; b++) { fb->draw_ybase = b * fb->h; draw_set(cv, s); }
     fb->draw_ybase = 0;
 }
-static void clear_all(fb_t *fb) {
+/* Erase only the band our lines can occupy (lower-centre), in screen coords so
+ * the fb rotation is handled, in EVERY page. Avoids wiping euiapp's whole UI. */
+static void clear_lines(fb_t *fb, canvas_t *cv) {
+    int SW = cv->sw, SH = cv->sh;
+    int x = (int)(SW * 0.06), w = (int)(SW * 0.88);
+    int y = (int)(SH * 0.30), h = SH - y;
     uint32_t nb = fb_nbuf(fb);
-    for (uint32_t b = 0; b < nb; b++) { fb->draw_ybase = b * fb->h; fb_clear(fb, CLR_TRANSPARENT); }
+    for (uint32_t b = 0; b < nb; b++) { fb->draw_ybase = b * fb->h; cv_rect(cv, x, y, w, h, CLR_TRANSPARENT); }
     fb->draw_ybase = 0;
 }
 
@@ -174,14 +179,14 @@ static int run_test(void) {
     long mt = cfg_mtime(); cfg_t c; cfg_load(&c);
     fprintf(stderr,"backlines: TEST mode (nbuf=%u) — drawing zoom set, Ctrl-C to stop\n",
             fb_nbuf(&fb));
-    clear_all(&fb);                                  /* start clean */
+    clear_lines(&fb, &cv);                                  /* start clean */
     while (!g_stop) {
         long m = cfg_mtime();
-        if (m != mt) { mt = m; cfg_load(&c); clear_all(&fb); }   /* erase old geometry once */
+        if (m != mt) { mt = m; cfg_load(&c); clear_lines(&fb, &cv); }   /* erase old geometry once */
         draw_all(&fb, &cv, &c.zoom);                 /* redraw on top, no full clear */
         usleep(20000);                               /* ~50 fps */
     }
-    clear_all(&fb);
+    clear_lines(&fb, &cv);
     fprintf(stderr,"backlines: test stopped, cleared\n");
     return 0;
 }
@@ -204,20 +209,20 @@ int main(int argc, char **argv) {
 
     for (;;) {
         long m = cfg_mtime();
-        if (m != mt) { mt = m; cfg_load(&c); if (drawing) clear_all(&fb); last_zoom = -1; }
+        if (m != mt) { mt = m; cfg_load(&c); if (drawing) clear_lines(&fb, &cv); last_zoom = -1; }
 
         int rev = (g >= 0) && (gpio_read(g) == 0);               /* active-low */
         int zoom = 0; const set_t *s = rev ? pick(&c, &zoom) : NULL;
         if (s) {
             if (!drawing || zoom != last_zoom) {                 /* state change: erase once */
-                clear_all(&fb);
+                clear_lines(&fb, &cv);
                 fprintf(stderr,"backlines: drawing %s set\n", zoom?"zoom":"full");
                 last_zoom = zoom;
             }
             draw_all(&fb, &cv, s);                               /* redraw on top, no clear */
             drawing = 1;
         } else if (drawing) {
-            clear_all(&fb);                                      /* reverse ended / full view */
+            clear_lines(&fb, &cv);                                      /* reverse ended / full view */
             drawing = 0; last_zoom = -1;
         }
         usleep(20000);                                          /* ~50 fps */
