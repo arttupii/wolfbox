@@ -49,11 +49,14 @@
  * effective yoff = yoff + (BackCaroffset - ref) * gain / 1000   (gain is signed
  * milli-pixels per offset unit; ref is the BackCaroffset you calibrated yoff at). */
 typedef struct { int yoff, width, track, ref, gain; } set_t;
-typedef struct { set_t full, zoom; char mode[8]; } cfg_t;
+typedef struct { set_t full, zoom; char mode[8]; int poll_ms; } cfg_t;
+
+static int g_poll_ms = 50;    /* BackCaroffset read interval, ms (set from cfg) */
 
 static void cfg_default(cfg_t *c) {
     c->full.yoff = 0; c->full.width = 100; c->full.track = 0; c->full.ref = 0; c->full.gain = 0;
     c->zoom.yoff = 0; c->zoom.width = 100; c->zoom.track = 1; c->zoom.ref = 0; c->zoom.gain = 1000;
+    c->poll_ms = 50;
     snprintf(c->mode, sizeof c->mode, "auto");
 }
 static void cfg_load(cfg_t *c) {
@@ -71,6 +74,7 @@ static void cfg_load(cfg_t *c) {
             else if (!strcmp(k,"zoom.track")) c->zoom.track = v;
             else if (!strcmp(k,"zoom.ref"))   c->zoom.ref = v;
             else if (!strcmp(k,"zoom.gain"))  c->zoom.gain = v;
+            else if (!strcmp(k,"poll_ms"))    c->poll_ms = v;
         }
     }
     fclose(f);
@@ -84,6 +88,7 @@ static void cfg_save(const cfg_t *c) {
     fprintf(f, "zoom.yoff=%d\nzoom.width=%d\n", c->zoom.yoff, c->zoom.width);
     fprintf(f, "zoom.track=%d\nzoom.ref=%d\nzoom.gain=%d\n",
             c->zoom.track, c->zoom.ref, c->zoom.gain);
+    fprintf(f, "poll_ms=%d\n", c->poll_ms);
     fclose(f);
     rename(tmp, CFG_FILE);
 }
@@ -99,7 +104,7 @@ static int cur_backcaroffset(int fallback) {
     long now = ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
     if (!have || now >= next_ms) {
         cached = config_get_int("BackCaroffset", fallback);
-        have = 1; next_ms = now + 200;
+        have = 1; next_ms = now + (g_poll_ms > 0 ? g_poll_ms : 50);
     }
     return cached;
 }
@@ -153,6 +158,13 @@ static int cli(int argc, char **argv) {
                bco, e.yoff);
         return 0;
     }
+    if (!strcmp(cmd, "pollms") && argc >= 2) {
+        c.poll_ms = argc >= 3 ? atoi(argv[2]) : c.poll_ms;
+        if (c.poll_ms < 10) c.poll_ms = 10;            /* floor: don't hammer nvconf */
+        cfg_save(&c);
+        printf("poll_ms=%d (BackCaroffset read every %d ms)\n", c.poll_ms, c.poll_ms);
+        return 0;
+    }
     if (!strcmp(cmd, "zoom") && argc >= 3 && !strcmp(argv[2], "setref")) {
         c.zoom.ref = config_get_int("BackCaroffset", 0);
         cfg_save(&c);
@@ -187,6 +199,7 @@ static int cli(int argc, char **argv) {
         "       backlines           (no args) run the overlay daemon\n"
         "       backlines test      draw zoom set continuously (bench, Ctrl-C to stop)\n"
         "       backlines poll      print live BackCaroffset + effective yoff (Ctrl-C to stop)\n"
+        "       backlines pollms <n>  BackCaroffset read interval in ms (default 50, min 10)\n"
         "  zoom tracking: lines follow Camera.Menu.BackCaroffset (the zoom vertical\n"
         "  position). calibrate: position zoom, 'zoom setref', then 'zoom yoff <n>' to\n"
         "  align; pan and tune 'zoom gain <n>' (signed milli-px/unit) until they track.\n");
@@ -245,6 +258,7 @@ static int run_test(void) {
     while (!g_stop) {
         long m = cfg_mtime();
         if (m != mt) { mt = m; cfg_load(&c); clear_lines(&fb, &cv); }   /* erase old geometry once */
+        g_poll_ms = c.poll_ms > 0 ? c.poll_ms : 50;
         static int prev_yoff = -999999;
         set_t e = effective(&c.zoom);                /* follow live BackCaroffset */
         if (e.yoff != prev_yoff) { clear_lines(&fb, &cv); prev_yoff = e.yoff; }  /* erase when it moved */
@@ -262,13 +276,14 @@ static int run_poll(void) {
     fprintf(stderr,"backlines: poll — Ctrl-C to stop\n");
     while (!g_stop) {
         cfg_t c; cfg_load(&c);
+        int ms = c.poll_ms > 0 ? c.poll_ms : 50;
         int bco = config_get_int("BackCaroffset", c.zoom.ref);
         int eff = c.zoom.track ? c.zoom.yoff + (bco - c.zoom.ref) * c.zoom.gain / 1000
                                : c.zoom.yoff;
         printf("BackCaroffset=%-6d  ref=%-6d gain=%-6d  effective zoom yoff=%-6d   \r",
                bco, c.zoom.ref, c.zoom.gain, eff);
         fflush(stdout);
-        usleep(200000);
+        usleep(ms * 1000);
     }
     printf("\n");
     return 0;
@@ -294,6 +309,7 @@ int main(int argc, char **argv) {
     for (;;) {
         long m = cfg_mtime();
         if (m != mt) { mt = m; cfg_load(&c); if (drawing) clear_lines(&fb, &cv); last_zoom = -1; }
+        g_poll_ms = c.poll_ms > 0 ? c.poll_ms : 50;
 
         int rev = (g >= 0) && (gpio_read(g) == 0);               /* active-low */
         int zoom = 0; const set_t *s = rev ? pick(&c, &zoom) : NULL;
