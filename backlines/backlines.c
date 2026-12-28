@@ -56,7 +56,7 @@ static int g_poll_ms = 50;    /* BackCaroffset read interval, ms (set from cfg) 
 static void cfg_default(cfg_t *c) {
     c->full.yoff = 0; c->full.width = 100; c->full.track = 0; c->full.ref = 0; c->full.gain = 0;
     c->zoom.yoff = 0; c->zoom.width = 100; c->zoom.track = 1; c->zoom.ref = 0; c->zoom.gain = 1000;
-    c->poll_ms = 50;
+    c->poll_ms = 100;   /* BackCaroffset updates upstream (stock app) at its own pace; 10 Hz is plenty */
     snprintf(c->mode, sizeof c->mode, "auto");
 }
 static void cfg_load(cfg_t *c) {
@@ -199,7 +199,7 @@ static int cli(int argc, char **argv) {
         "       backlines           (no args) run the overlay daemon\n"
         "       backlines test      draw zoom set continuously (bench, Ctrl-C to stop)\n"
         "       backlines poll      print live BackCaroffset + effective yoff (Ctrl-C to stop)\n"
-        "       backlines pollms <n>  BackCaroffset read interval in ms (default 50, min 10)\n"
+        "       backlines pollms <n>  BackCaroffset read interval in ms (default 100, min 10)\n"
         "  zoom tracking: lines follow Camera.Menu.BackCaroffset (the zoom vertical\n"
         "  position). calibrate: position zoom, 'zoom setref', then 'zoom yoff <n>' to\n"
         "  align; pan and tune 'zoom gain <n>' (signed milli-px/unit) until they track.\n");

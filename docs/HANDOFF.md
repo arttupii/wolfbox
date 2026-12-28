@@ -141,10 +141,33 @@ overlay — no binary patching:
    hot-reload). Deploy with [`../tools/deploy-backlines.sh`](../tools/deploy-backlines.sh)
    (does **not** kill euiapp — runs alongside).
 
-   **Open/untested:** fb0 contention — euiapp owns display composition and may
-   repaint fb0 over our lines. If they flicker or vanish, the overlay's ~15 fps
-   redraw isn't winning; options are a faster redraw, a different draw layer, or
-   driving cardv's MI_RGN instead.
+   **fb0 contention — SOLVED.** The device fb is **double-buffered** (480×1920,
+   `yres_virtual` 3840 = 2 pages). The first version full-cleared fb0 and panned to
+   page 0 every frame while euiapp panned to its own page → the display alternated
+   lines/no-lines → flicker. Fixed by: (a) drawing into **every** page each cycle
+   (`fb_t.draw_ybase` + `fb_nbuf()`), (b) **not** panning (euiapp owns the pan),
+   (c) **not** full-clearing per frame — clear only the lower-centre line band
+   (`clear_lines()`, screen coords so rotation is handled) and only on a state
+   change (reverse start/stop, zoom, config reload, or when the tracked offset
+   moves). Result: steady, no flicker, euiapp's UI untouched.
+
+   **Zoom tracking — the lines follow the zoom vertical position.** Panning the
+   zoom view changes **`Camera.Menu.BackCaroffset`** (confirmed by `nvconf show 0`
+   diff: 274→600 on a pan; the nvconf store is `/config/cgi_config.bin`). The
+   overlay reads it live and shifts the lines:
+   `effective zoom yoff = zoom.yoff + (BackCaroffset − zoom.ref) · zoom.gain/1000`.
+   This is exactly what the stock lines failed to do (the `screenOriginY_Rcw` bug).
+   Calibrate: position the zoom, `backlines zoom setref` (anchor ref), `zoom yoff`
+   to align, then pan and tune `zoom gain <signed milli-px/unit>` until the lines
+   stay glued to the ground. `backlines poll` prints the live value; `backlines
+   pollms <n>` sets the read interval (default 100 ms).
+
+   **Known limit (accepted):** `BackCaroffset` is written to nvconf by the stock
+   app at *its* pace, so tracking lags a live pan slightly and **settles to the
+   correct position when the pan stops** — fine for occasional adjustment. Real-
+   time tracking would need the live ISP zoom (`MI_ISP_GetPortCurZoomAttr`), i.e.
+   the headerless MI-lib path — not worth it unless you pan continuously while
+   driving.
 
 ---
 
