@@ -19,6 +19,13 @@
  * The daemon reloads the config file whenever it changes, so you calibrate from a
  * second telnet session and watch the mirror update live.
  *
+ * Zoom tracking: the zoom vertical position is live in Camera.Menu.BackCaroffset
+ * (it changes as you pan the zoom view). With zoom.track=1 the lines follow it:
+ * effective yoff = zoom.yoff + (BackCaroffset - zoom.ref) * zoom.gain / 1000. So
+ * the lines stay glued to the ground as you move the zoom — the stock lines never
+ * did this (that was the original bug). Calibrate ref with `zoom setref` and the
+ * slope with `zoom gain <signed milli-px/unit>`.
+ *
  * Build: backlines/build.sh  (Zig, glibc armhf). Deploy to /tmp, run as root.
  */
 #define _GNU_SOURCE
@@ -27,6 +34,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <signal.h>
+#include <time.h>
 #include <sys/stat.h>
 #include "fb.h"
 #include "canvas.h"
@@ -36,12 +44,16 @@
 #define CFG_DIR  "/customer/wolfbox"
 #define CFG_FILE CFG_DIR "/backlines.conf"
 
-typedef struct { int yoff, width; } set_t;        /* width = percent */
+/* width = percent. track/ref/gain apply to the zoom set: when track=1 the lines
+ * follow the zoom vertical position, read live from Camera.Menu.BackCaroffset.
+ * effective yoff = yoff + (BackCaroffset - ref) * gain / 1000   (gain is signed
+ * milli-pixels per offset unit; ref is the BackCaroffset you calibrated yoff at). */
+typedef struct { int yoff, width, track, ref, gain; } set_t;
 typedef struct { set_t full, zoom; char mode[8]; } cfg_t;
 
 static void cfg_default(cfg_t *c) {
-    c->full.yoff = 0; c->full.width = 100;
-    c->zoom.yoff = 0; c->zoom.width = 100;
+    c->full.yoff = 0; c->full.width = 100; c->full.track = 0; c->full.ref = 0; c->full.gain = 0;
+    c->zoom.yoff = 0; c->zoom.width = 100; c->zoom.track = 1; c->zoom.ref = 0; c->zoom.gain = 1000;
     snprintf(c->mode, sizeof c->mode, "auto");
 }
 static void cfg_load(cfg_t *c) {
@@ -56,6 +68,9 @@ static void cfg_load(cfg_t *c) {
             else if (!strcmp(k,"full.width")) c->full.width = v;
             else if (!strcmp(k,"zoom.yoff"))  c->zoom.yoff = v;
             else if (!strcmp(k,"zoom.width")) c->zoom.width = v;
+            else if (!strcmp(k,"zoom.track")) c->zoom.track = v;
+            else if (!strcmp(k,"zoom.ref"))   c->zoom.ref = v;
+            else if (!strcmp(k,"zoom.gain"))  c->zoom.gain = v;
         }
     }
     fclose(f);
@@ -67,11 +82,37 @@ static void cfg_save(const cfg_t *c) {
     fprintf(f, "# wolfbox reverse guide lines\nmode=%s\n", c->mode);
     fprintf(f, "full.yoff=%d\nfull.width=%d\n", c->full.yoff, c->full.width);
     fprintf(f, "zoom.yoff=%d\nzoom.width=%d\n", c->zoom.yoff, c->zoom.width);
+    fprintf(f, "zoom.track=%d\nzoom.ref=%d\nzoom.gain=%d\n",
+            c->zoom.track, c->zoom.ref, c->zoom.gain);
     fclose(f);
     rename(tmp, CFG_FILE);
 }
 static long cfg_mtime(void) {
     struct stat st; return stat(CFG_FILE, &st) == 0 ? (long)st.st_mtime : 0;
+}
+
+/* live zoom vertical offset from nvconf, cached (poll ~5 Hz — popen is costly) */
+static int cur_backcaroffset(int fallback) {
+    static int cached = 0, have = 0;
+    static long next_ms = 0;
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+    long now = ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+    if (!have || now >= next_ms) {
+        cached = config_get_int("BackCaroffset", fallback);
+        have = 1; next_ms = now + 200;
+    }
+    return cached;
+}
+
+/* apply zoom tracking: shift yoff by the live BackCaroffset so the lines follow
+ * the zoom vertical position. track=0 -> unchanged copy. */
+static set_t effective(const set_t *s) {
+    set_t e = *s;
+    if (s->track) {
+        int bco = cur_backcaroffset(s->ref);
+        e.yoff = s->yoff + (bco - s->ref) * s->gain / 1000;
+    }
+    return e;
 }
 
 /* --- geometry: 2 side lines + 3 distance bars, in screen coords --- */
@@ -102,8 +143,20 @@ static int cli(int argc, char **argv) {
     cfg_t c; cfg_load(&c);
     const char *cmd = argv[1];
     if (!strcmp(cmd, "show")) {
-        printf("mode=%s\nfull: yoff=%d width=%d%%\nzoom: yoff=%d width=%d%%\n",
-               c.mode, c.full.yoff, c.full.width, c.zoom.yoff, c.zoom.width);
+        int bco = config_get_int("BackCaroffset", c.zoom.ref);
+        set_t e = effective(&c.zoom);
+        printf("mode=%s\nfull: yoff=%d width=%d%%\n"
+               "zoom: yoff=%d width=%d%% track=%d ref=%d gain=%d\n"
+               "live: BackCaroffset=%d -> effective zoom yoff=%d\n",
+               c.mode, c.full.yoff, c.full.width,
+               c.zoom.yoff, c.zoom.width, c.zoom.track, c.zoom.ref, c.zoom.gain,
+               bco, e.yoff);
+        return 0;
+    }
+    if (!strcmp(cmd, "zoom") && argc >= 3 && !strcmp(argv[2], "setref")) {
+        c.zoom.ref = config_get_int("BackCaroffset", 0);
+        cfg_save(&c);
+        printf("zoom.ref=%d (anchored to current BackCaroffset)\n", c.zoom.ref);
         return 0;
     }
     if (!strcmp(cmd, "mode") && argc >= 3) {
@@ -119,15 +172,23 @@ static int cli(int argc, char **argv) {
         else if (!strcmp(argv[2],"down"))  s->yoff += n;
         else if (!strcmp(argv[2],"width")) s->width = n;
         else if (!strcmp(argv[2],"yoff"))  s->yoff = n;
-        else { fprintf(stderr,"use: %s up|down|yoff|width <n>\n",cmd); return 1; }
+        else if (!strcmp(argv[2],"gain"))  s->gain = n;            /* milli-px per offset unit, signed */
+        else if (!strcmp(argv[2],"track")) s->track = (!strcmp(argv[3],"on")||!strcmp(argv[3],"1"));
+        else { fprintf(stderr,"use: %s up|down|yoff|width|gain <n> | track on|off | (zoom) setref\n",cmd); return 1; }
         cfg_save(&c);
-        printf("%s: yoff=%d width=%d%%\n", cmd, s->yoff, s->width);
+        printf("%s: yoff=%d width=%d%% track=%d ref=%d gain=%d\n",
+               cmd, s->yoff, s->width, s->track, s->ref, s->gain);
         return 0;
     }
     fprintf(stderr,
-        "usage: backlines [show | test | mode auto|full|zoom | full|zoom up|down|yoff|width <n>]\n"
+        "usage: backlines [show | test | mode auto|full|zoom |\n"
+        "                  full|zoom up|down|yoff|width|gain <n> | full|zoom track on|off |\n"
+        "                  zoom setref]\n"
         "       backlines           (no args) run the overlay daemon\n"
-        "       backlines test      draw zoom set continuously (bench, Ctrl-C to stop)\n");
+        "       backlines test      draw zoom set continuously (bench, Ctrl-C to stop)\n"
+        "  zoom tracking: lines follow Camera.Menu.BackCaroffset (the zoom vertical\n"
+        "  position). calibrate: position zoom, 'zoom setref', then 'zoom yoff <n>' to\n"
+        "  align; pan and tune 'zoom gain <n>' (signed milli-px/unit) until they track.\n");
     return 1;
 }
 
@@ -183,7 +244,10 @@ static int run_test(void) {
     while (!g_stop) {
         long m = cfg_mtime();
         if (m != mt) { mt = m; cfg_load(&c); clear_lines(&fb, &cv); }   /* erase old geometry once */
-        draw_all(&fb, &cv, &c.zoom);                 /* redraw on top, no full clear */
+        static int prev_yoff = -999999;
+        set_t e = effective(&c.zoom);                /* follow live BackCaroffset */
+        if (e.yoff != prev_yoff) { clear_lines(&fb, &cv); prev_yoff = e.yoff; }  /* erase when it moved */
+        draw_all(&fb, &cv, &e);                       /* redraw on top */
         usleep(20000);                               /* ~50 fps */
     }
     clear_lines(&fb, &cv);
@@ -203,7 +267,7 @@ int main(int argc, char **argv) {
 
     cfg_t c; cfg_load(&c);
     long mt = cfg_mtime();
-    int drawing = 0, last_zoom = -1;
+    int drawing = 0, last_zoom = -1, last_yoff = -999999;
     fprintf(stderr,"backlines: overlay running (nbuf=%u). reverse=GPIO%d, cfg=%s\n",
             fb_nbuf(&fb), GPIO_CARBACK, CFG_FILE);
 
@@ -214,12 +278,14 @@ int main(int argc, char **argv) {
         int rev = (g >= 0) && (gpio_read(g) == 0);               /* active-low */
         int zoom = 0; const set_t *s = rev ? pick(&c, &zoom) : NULL;
         if (s) {
-            if (!drawing || zoom != last_zoom) {                 /* state change: erase once */
+            set_t e = effective(s);                              /* follow live BackCaroffset */
+            if (!drawing || zoom != last_zoom || e.yoff != last_yoff) {  /* erase when state/pos changes */
                 clear_lines(&fb, &cv);
-                fprintf(stderr,"backlines: drawing %s set\n", zoom?"zoom":"full");
-                last_zoom = zoom;
+                if (zoom != last_zoom)
+                    fprintf(stderr,"backlines: drawing %s set\n", zoom?"zoom":"full");
+                last_zoom = zoom; last_yoff = e.yoff;
             }
-            draw_all(&fb, &cv, s);                               /* redraw on top, no clear */
+            draw_all(&fb, &cv, &e);                              /* redraw on top, no clear */
             drawing = 1;
         } else if (drawing) {
             clear_lines(&fb, &cv);                                      /* reverse ended / full view */
