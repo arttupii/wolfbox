@@ -108,6 +108,44 @@ detailed bug report + root cause was sent to WOLFBOX for a proper firmware fix.
 The euiapp full-view patch remains available for anyone who wants lines in the full
 rear view.
 
+### Our fix instead: hide the stock line + draw our own (zoom view)
+
+Rather than patch cardv, we replace the lines in the **zoom** reverse view (the one
+in use) with our own calibrated overlay, using only the stock UI + a userspace
+overlay — no binary patching:
+
+1. **Hiding the stock line** — nvconf is a dead end. `BacklineStatus` and
+   `BklineDisp` are read into cached vars and don't gate the live draw via a plain
+   `nvconf set` (no effect, tested, even after reboot). `BackLineVal` didn't bite
+   either (the vertices come from elsewhere; euiapp references a file
+   `/config/back_line`). **But** the stock parkline *calibration UI*, in zoom mode,
+   lets you drag the line off-screen — and that write **persists**. So: enter zoom
+   reverse, open calibration, drag the line to the bottom out of view. (Full mode
+   has no such calibration, so its lines can't be hidden this way.)
+
+2. **KEY CORRECTION — `Camera.Menu.BacklineStatus` is the ZOOM/FULL flag, not a
+   line on/off switch.** Verified by `nvconf show 0` diff: full view = `OFF`,
+   zoom view = `ON`. This is why every attempt to "turn the lines off" with it
+   failed — it was just switching the reverse view mode. The zoom/full selection is
+   toggled from the stock UI and persists across reboot. (`RzoomEnable` /
+   `RzoomCoordinate` are *not* in the nvconf dump — the live zoom coordinate is read
+   from the ISP via `MI_ISP_GetPortCurZoomAttr`.)
+
+3. **Our overlay** — [`../backlines/`](../backlines). Draws white guide lines on
+   `/dev/fb0` while reversing (GPIO47 active-low). Auto mode reads
+   `BacklineStatus`: **`ON` (zoom) → draw our zoom set; `OFF` (full) → draw
+   nothing** (so a stray full view never gets our zoom-geometry lines, and the
+   unhideable stock full lines stand alone). Zig/glibc build, runs from /tmp,
+   reboot reverts. `backlines test` draws continuously on the bench (ignores the
+   gate) for calibration; `backlines zoom yoff|width|up|down <n>` tunes live (config
+   hot-reload). Deploy with [`../tools/deploy-backlines.sh`](../tools/deploy-backlines.sh)
+   (does **not** kill euiapp — runs alongside).
+
+   **Open/untested:** fb0 contention — euiapp owns display composition and may
+   repaint fb0 over our lines. If they flicker or vanish, the overlay's ~15 fps
+   redraw isn't winning; options are a faster redraw, a different draw layer, or
+   driving cardv's MI_RGN instead.
+
 ---
 
 ## Build & deploy

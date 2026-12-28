@@ -1,13 +1,19 @@
 /* backlines — our own reverse guide lines, drawn as an overlay, calibrated from
- * the console. Runs ALONGSIDE the stock app; set Camera.Menu.BacklineStatus=0 so
- * the stock lines are off and only ours show.
+ * the console. Runs ALONGSIDE the stock app.
+ *
+ * View gate: Camera.Menu.BacklineStatus is the stock ZOOM/FULL flag (ON=zoom,
+ * OFF=full) — NOT a line on/off switch. In the ZOOM reverse view the stock line
+ * is hidden by dragging it off-screen in the stock calibration UI, and we draw
+ * our own. In the FULL view the stock lines can't be hidden, so in auto mode we
+ * draw NOTHING there (our zoom geometry would be wrong anyway).
  *
  *   backlines                      # daemon: draw lines while reversing
  *   backlines show                 # print current calibration
  *   backlines full up 3            # move the FULL-view lines up 3 px
  *   backlines zoom down 2          # move the ZOOM-view lines down 2 px
  *   backlines full width 110       # set FULL-view width to 110%
- *   backlines mode auto|full|zoom  # view select (auto = read Camera.Menu.RzoomEnable)
+ *   backlines mode auto|full|zoom  # view select (auto = read Camera.Menu.BacklineStatus:
+ *                                  #   ON=zoom -> draw zoom set, OFF=full -> draw nothing)
  *
  * Two calibrated sets (full / zoom) are picked by which reverse view is active.
  * The daemon reloads the config file whenever it changes, so you calibrate from a
@@ -20,6 +26,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include "fb.h"
 #include "canvas.h"
@@ -118,22 +125,53 @@ static int cli(int argc, char **argv) {
         return 0;
     }
     fprintf(stderr,
-        "usage: backlines [show | mode auto|full|zoom | full|zoom up|down|yoff|width <n>]\n"
-        "       backlines           (no args) run the overlay daemon\n");
+        "usage: backlines [show | test | mode auto|full|zoom | full|zoom up|down|yoff|width <n>]\n"
+        "       backlines           (no args) run the overlay daemon\n"
+        "       backlines test      draw zoom set continuously (bench, Ctrl-C to stop)\n");
     return 1;
 }
 
-/* pick which set to draw: forced, or auto via Camera.Menu.RzoomEnable */
+/* pick which set to draw, or NULL for "draw nothing".
+ *   mode zoom : always draw the zoom set (calibration/testing)
+ *   mode full : always draw the full set (debug only)
+ *   mode auto : read Camera.Menu.BacklineStatus (ON=zoom view) — draw the zoom
+ *               set in zoom, and NOTHING in full (stock full lines can't be
+ *               hidden, and our zoom geometry wouldn't fit full). */
 static const set_t *pick(const cfg_t *c, int *is_zoom) {
-    int zoom;
-    if      (!strcmp(c->mode,"zoom")) zoom = 1;
-    else if (!strcmp(c->mode,"full")) zoom = 0;
-    else    zoom = config_get_int("RzoomEnable", 0) ? 1 : 0;   /* auto */
+    if (!strcmp(c->mode,"zoom")) { *is_zoom = 1; return &c->zoom; }
+    if (!strcmp(c->mode,"full")) { *is_zoom = 0; return &c->full; }
+    int zoom = config_get_onoff("BacklineStatus", 0);          /* auto */
     *is_zoom = zoom;
-    return zoom ? &c->zoom : &c->full;
+    return zoom ? &c->zoom : NULL;                             /* full -> nothing */
+}
+
+static volatile sig_atomic_t g_stop = 0;
+static void on_sig(int s){ (void)s; g_stop = 1; }
+
+/* bench test: draw the ZOOM set continuously, ignoring GPIO/BacklineStatus, so
+ * the overlay can be seen and calibrated without engaging reverse. Redraws every
+ * 66 ms so it survives euiapp repainting fb0. Ctrl-C clears and exits. */
+static int run_test(void) {
+    fb_t fb; canvas_t cv;
+    if (fb_open(&fb, NULL) != 0) { fprintf(stderr,"backlines: /dev/fb0 open failed\n"); return 1; }
+    cv_init(&cv, &fb);
+    signal(SIGINT, on_sig); signal(SIGTERM, on_sig);
+    long mt = cfg_mtime(); cfg_t c; cfg_load(&c);
+    fprintf(stderr,"backlines: TEST mode — drawing zoom set, Ctrl-C to stop\n");
+    while (!g_stop) {
+        long m = cfg_mtime(); if (m != mt) { mt = m; cfg_load(&c); }
+        fb_clear(&fb, CLR_TRANSPARENT);
+        draw_set(&cv, &c.zoom);
+        fb_flush(&fb);
+        usleep(66000);
+    }
+    fb_clear(&fb, CLR_TRANSPARENT); fb_flush(&fb);
+    fprintf(stderr,"backlines: test stopped, cleared\n");
+    return 0;
 }
 
 int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1],"test")) return run_test();
     if (argc > 1) return cli(argc, argv);
 
     fb_t fb; canvas_t cv;
@@ -152,8 +190,8 @@ int main(int argc, char **argv) {
         if (m != mt) { mt = m; cfg_load(&c); last_zoom = -1; }   /* live reload */
 
         int rev = (g >= 0) && (gpio_read(g) == 0);               /* active-low */
-        if (rev) {
-            int zoom; const set_t *s = pick(&c, &zoom);
+        int zoom = 0; const set_t *s = rev ? pick(&c, &zoom) : NULL;
+        if (s) {
             fb_clear(&fb, CLR_TRANSPARENT);
             draw_set(&cv, s);
             fb_flush(&fb);

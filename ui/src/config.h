@@ -15,4 +15,8 @@ int config_get_int(const char *key, int defval);
 /* set Camera.Menu.<key> = val; returns 0 on success. */
 int config_set_int(const char *key, int val);
 
+/* Camera.Menu.<key> read as a boolean: "ON"->1, "OFF"->0, numeric !=0 ->1,
+ * else `defval`. Use for enum ON/OFF keys like BacklineStatus. */
+int config_get_onoff(const char *key, int defval);
+
 #endif
